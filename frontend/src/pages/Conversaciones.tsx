@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Filter, MoreVertical, Pause, UserCheck } from "lucide-react";
 import { ListToolbar } from "@/components/ListToolbar";
 import { Avatar } from "@/components/Avatar";
@@ -20,6 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/context/AuthContext";
 import { AssignSellerSheet, type AssignSellerTarget } from "@/components/AssignSellerSheet";
+import { filterAssignableSellers, sellersApi } from "@/services/sellers";
 import { ListPagination } from "@/components/ListPagination";
 import { ListRowSkeleton } from "@/components/ListRowSkeleton";
 import { usePagedItems } from "@/hooks/usePagedItems";
@@ -33,6 +35,7 @@ const channelFilters: { key: "all" | Channel; label: string }[] = [
 
 // type ReadFilter = "all" | "unread" | "read";
 type ControlFilter = "all" | "human" | "bot";
+type SellerFilter = "all" | "unassigned";
 type SortOrder = "desc" | "asc";
 type DateFilter = "all" | "today" | "7d" | "30d";
 
@@ -105,9 +108,14 @@ const hasRegisteredClientName = (name?: string) => {
 
 export default function Conversaciones() {
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
+  const { isAdmin, token } = useAuth();
   const timeZone = useBotTimezone();
   const { data, isLoading } = useConversationsQuery();
+  const { data: sellers = [] } = useQuery({
+    queryKey: ["sellers", "active"],
+    queryFn: () => sellersApi.list(token!),
+    enabled: isAdmin && Boolean(token),
+  });
   const [assignTarget, setAssignTarget] = useState<AssignSellerTarget | null>(null);
   const conversations = (data || []) as any[];
   const [filter, setFilter] = useState<"all" | Channel>("all");
@@ -117,9 +125,23 @@ export default function Conversaciones() {
   const [controlFilter, setControlFilter] = useState<ControlFilter>("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
+  const [sellerFilter, setSellerFilter] = useState<SellerFilter | string>("all");
+
+  const sellerOptions = useMemo(
+    () =>
+      filterAssignableSellers(sellers)
+        .map((seller) => ({ id: seller.id, name: seller.name }))
+        .sort((a, b) => a.name.localeCompare(b.name, "es")),
+    [sellers],
+  );
+
+  useEffect(() => {
+    if (sellerFilter === "all" || sellerFilter === "unassigned") return;
+    if (!sellerOptions.some((seller) => seller.id === sellerFilter)) setSellerFilter("all");
+  }, [sellerFilter, sellerOptions]);
 
   const extraFiltersActive =
-    controlFilter !== "all" || sortOrder !== "desc" || dateFilter !== "all";
+    controlFilter !== "all" || sortOrder !== "desc" || dateFilter !== "all" || (isAdmin && sellerFilter !== "all");
 
   const list = useMemo(() => {
     const filtered = conversations.filter((c) => {
@@ -130,6 +152,14 @@ export default function Conversaciones() {
       if (controlFilter === "human" && !c.isHumanControlled) return false;
       if (controlFilter === "bot" && c.isHumanControlled) return false;
       if (!matchesDateFilter(c, dateFilter, timeZone)) return false;
+      if (isAdmin && sellerFilter !== "all") {
+        const assignedId = c.client?.assignedSellerUserId || c.client?.assignedSeller?.id || null;
+        if (sellerFilter === "unassigned") {
+          if (assignedId) return false;
+        } else if (assignedId !== sellerFilter) {
+          return false;
+        }
+      }
       return matchesConversationSearch(c, q);
     });
 
@@ -137,15 +167,16 @@ export default function Conversaciones() {
       const diff = getConversationTime(a) - getConversationTime(b);
       return sortOrder === "asc" ? diff : -diff;
     });
-  }, [conversations, filter, controlFilter, sortOrder, dateFilter, q, timeZone]);
+  }, [conversations, filter, controlFilter, sortOrder, dateFilter, sellerFilter, isAdmin, q, timeZone]);
 
-  const paging = usePagedItems(list, `${filter}|${q}|${controlFilter}|${sortOrder}|${dateFilter}`);
+  const paging = usePagedItems(list, `${filter}|${q}|${controlFilter}|${sortOrder}|${dateFilter}|${sellerFilter}`);
 
   const clearExtraFilters = () => {
     // setReadFilter("all");
     setControlFilter("all");
     setSortOrder("desc");
     setDateFilter("all");
+    setSellerFilter("all");
   };
 
   return (
@@ -377,6 +408,53 @@ export default function Conversaciones() {
                 ))}
               </div>
             </div>
+
+            {isAdmin ? (
+              <div>
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Vendedor</p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSellerFilter("all")}
+                    className={cn(
+                      "px-3.5 h-8 rounded-full text-xs font-semibold transition-colors border",
+                      sellerFilter === "all"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-card text-muted-foreground border-border",
+                    )}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSellerFilter("unassigned")}
+                    className={cn(
+                      "px-3.5 h-8 rounded-full text-xs font-semibold transition-colors border",
+                      sellerFilter === "unassigned"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-card text-muted-foreground border-border",
+                    )}
+                  >
+                    Sin asignar
+                  </button>
+                  {sellerOptions.map((seller) => (
+                    <button
+                      key={seller.id}
+                      type="button"
+                      onClick={() => setSellerFilter(seller.id)}
+                      className={cn(
+                        "px-3.5 h-8 rounded-full text-xs font-semibold transition-colors border",
+                        sellerFilter === seller.id
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-card text-muted-foreground border-border",
+                      )}
+                    >
+                      {seller.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Control</p>
