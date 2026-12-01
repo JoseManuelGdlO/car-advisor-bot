@@ -1,6 +1,6 @@
 import { Op } from "sequelize";
-import { ClientLead, Conversation, OwnerNotification, Vehicle } from "../models/index.js";
-import { calcDayOverDayChangePct, utcDayBounds } from "../utils/dashboardKpis.js";
+import { BotSetting, ClientLead, Conversation, OwnerNotification, Vehicle } from "../models/index.js";
+import { KPI_TIMEZONE, calcDayOverDayChangePct, utcDayBounds, zonedDayBounds, zonedMonthStart } from "../utils/dashboardKpis.js";
 import { buildTopProductsRanking } from "../utils/dashboardTopProducts.js";
 import { DASHBOARD_ESCALATION_KINDS } from "../services/ownerNotifications.js";
 import { isSellerAuth, leadVisibilityWhere } from "../utils/tenantAccess.js";
@@ -51,6 +51,17 @@ const escalationsBetween = (userId, start, end) => ({
   ...createdAtBetween(start, end),
 });
 
+/** Zona del lote para “hoy” y “este mes”. Si no hay configuración, Ciudad de México. */
+const resolveKpiTimezone = async (auth) => {
+  const row = await BotSetting.findOne({
+    where: { ownerUserId: tenantOwnerId(auth) },
+    attributes: ["timezone"],
+    raw: true,
+  });
+  const timezone = typeof row?.timezone === "string" ? row.timezone.trim() : "";
+  return timezone || KPI_TIMEZONE;
+};
+
 /** Leads con interés textual o vehicleId para armar el ranking. */
 export const findInterestLeads = (authOrUserId) =>
   ClientLead.findAll({
@@ -79,16 +90,19 @@ export const findOwnerVehicles = (authOrUserId) =>
 
 export const getDashboard = async (req, res) => {
   const auth = req.auth;
-  // El inbox de escalaciones se guarda por destinatario: el vendedor usa su propio id.
-  const escalationOwnerUserId = auth.userId;
+  const seller = isSellerAuth(auth);
   const now = new Date();
-  const todayBounds = utcDayBounds(now, 0);
-  const yesterdayBounds = utcDayBounds(now, -1);
-  const todayUtcEnd = todayBounds.end;
+  const todayUtc = utcDayBounds(now, 0);
+  const yesterdayUtc = utcDayBounds(now, -1);
+  const todayUtcEnd = todayUtc.end;
 
   const weekStartUtc = new Date(todayUtcEnd);
   weekStartUtc.setUTCDate(todayUtcEnd.getUTCDate() - 6);
   weekStartUtc.setUTCHours(0, 0, 0, 0);
+
+  const timezone = seller ? await resolveKpiTimezone(auth) : KPI_TIMEZONE;
+  const todayZoned = zonedDayBounds(now, timezone, 0);
+  const monthStart = zonedMonthStart(now, timezone);
 
   const [
     activeChats,
@@ -96,24 +110,49 @@ export const getDashboard = async (req, res) => {
     newLeadsYesterday,
     escalationsToday,
     escalationsYesterday,
+    leadsToday,
+    leadsMonth,
+    leadsTotal,
     waiting,
     interestLeads,
     vehicles,
     weeklyRows,
   ] = await Promise.all([
-    Conversation.count(conversationQuery(auth)),
-    ClientLead.count({
-      where: { ...visibleLeadsWhere(auth), ...createdAtBetween(todayBounds.start, todayBounds.end) },
-    }),
-    ClientLead.count({
-      where: { ...visibleLeadsWhere(auth), ...createdAtBetween(yesterdayBounds.start, yesterdayBounds.end) },
-    }),
-    OwnerNotification.count({
-      where: escalationsBetween(escalationOwnerUserId, todayBounds.start, todayBounds.end),
-    }),
-    OwnerNotification.count({
-      where: escalationsBetween(escalationOwnerUserId, yesterdayBounds.start, yesterdayBounds.end),
-    }),
+    seller ? Promise.resolve(0) : Conversation.count(conversationQuery(auth)),
+    seller
+      ? Promise.resolve(0)
+      : ClientLead.count({
+          where: { ...visibleLeadsWhere(auth), ...createdAtBetween(todayUtc.start, todayUtc.end) },
+        }),
+    seller
+      ? Promise.resolve(0)
+      : ClientLead.count({
+          where: { ...visibleLeadsWhere(auth), ...createdAtBetween(yesterdayUtc.start, yesterdayUtc.end) },
+        }),
+    seller
+      ? Promise.resolve(0)
+      : OwnerNotification.count({
+          where: escalationsBetween(auth.userId, todayUtc.start, todayUtc.end),
+        }),
+    seller
+      ? Promise.resolve(0)
+      : OwnerNotification.count({
+          where: escalationsBetween(auth.userId, yesterdayUtc.start, yesterdayUtc.end),
+        }),
+    seller
+      ? ClientLead.count({
+          where: { ...visibleLeadsWhere(auth), ...createdAtBetween(todayZoned.start, todayZoned.end) },
+        })
+      : Promise.resolve(0),
+    seller
+      ? ClientLead.count({
+          where: {
+            ...visibleLeadsWhere(auth),
+            createdAt: { [Op.gte]: monthStart, [Op.lte]: todayZoned.end },
+          },
+        })
+      : Promise.resolve(0),
+    seller ? ClientLead.count({ where: visibleLeadsWhere(auth) }) : Promise.resolve(0),
     Conversation.count(conversationQuery(auth, { unread: { [Op.gt]: 0 } })),
     findInterestLeads(auth),
     findOwnerVehicles(auth),
@@ -153,6 +192,9 @@ export const getDashboard = async (req, res) => {
     newLeadsChange: calcDayOverDayChangePct(newLeadsToday, newLeadsYesterday),
     escalations: escalationsToday,
     escalationsChange: calcDayOverDayChangePct(escalationsToday, escalationsYesterday),
+    leadsToday,
+    leadsMonth,
+    leadsTotal,
     weeklyChats,
     topProducts: buildTopProductsRanking({
       leads: interestLeads,

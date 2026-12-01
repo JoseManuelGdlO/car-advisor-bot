@@ -258,6 +258,9 @@ export const kpis = {
   newLeadsChange: 12,
   escalations: 4,
   escalationsChange: 33,
+  leadsToday: 6,
+  leadsMonth: 28,
+  leadsTotal: 140,
   weeklyChats: [12, 18, 15, 22, 19, 25, 21],
   topProducts: [
     { name: "Honda Civic 2023", queries: 42 },

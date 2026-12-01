@@ -61,9 +61,18 @@ const DEFAULT_KPIS: DashboardKpisDto = {
   newLeadsChange: 0,
   escalations: 0,
   escalationsChange: 0,
+  leadsToday: 0,
+  leadsMonth: 0,
+  leadsTotal: 0,
   weeklyChats: [0, 0, 0, 0, 0, 0, 0],
   topProducts: [],
 };
+
+const LEAD_KPI_CARDS = [
+  { key: "leadsToday", label: "Leads de hoy" },
+  { key: "leadsMonth", label: "Leads del mes" },
+  { key: "leadsTotal", label: "Leads totales" },
+] as const;
 
 type FilterChip = { id: NotificationKindFilter; label: string };
 
@@ -118,10 +127,10 @@ export default function Dashboard() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [topProductsOpen, setTopProductsOpen] = useState(false);
   const [filterKind, setFilterKind] = useState<NotificationKindFilter>("");
-  const { token, user } = useAuth();
+  const { token, user, isSeller } = useAuth();
 
   const { data: kpis } = useQuery<DashboardKpisDto>({
-    queryKey: ["kpis"],
+    queryKey: ["kpis", isSeller ? "seller" : "admin"],
     queryFn: () => crmApi.getKpis(token!),
     enabled: Boolean(token),
   });
@@ -222,40 +231,58 @@ export default function Dashboard() {
       />
 
       <div className="px-4 py-5 space-y-5">
-        <button
-          onClick={() => navigate("/chats")}
-          className="w-full text-left bg-gradient-primary rounded-2xl p-5 shadow-green text-primary-foreground active:scale-[0.99] transition-transform"
-        >
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs uppercase tracking-wider opacity-80 font-semibold">Conversaciones activas</p>
-              <p className="text-5xl font-extrabold mt-1">{safeKpis.activeChats}</p>
-            </div>
-            <div className="w-12 h-12 rounded-2xl bg-white/15 grid place-items-center">
-              <MessageCircle className="w-6 h-6" />
-            </div>
+        {isSeller ? (
+          <div className="grid grid-cols-3 gap-3">
+            {LEAD_KPI_CARDS.map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => navigate("/clientes")}
+                className="bg-card rounded-2xl p-3 text-center shadow-card border border-border hover:bg-muted/40 active:scale-[0.99] transition-transform"
+              >
+                <p className="text-2xl font-extrabold text-primary-dark">{safeKpis[key]}</p>
+                <p className="text-[10px] font-semibold leading-tight text-muted-foreground">{label}</p>
+              </button>
+            ))}
           </div>
-        </button>
+        ) : (
+          <>
+            <button
+              onClick={() => navigate("/chats")}
+              className="w-full text-left bg-gradient-primary rounded-2xl p-5 shadow-green text-primary-foreground active:scale-[0.99] transition-transform"
+            >
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-wider opacity-80 font-semibold">Conversaciones activas</p>
+                  <p className="text-5xl font-extrabold mt-1">{safeKpis.activeChats}</p>
+                </div>
+                <div className="w-12 h-12 rounded-2xl bg-white/15 grid place-items-center">
+                  <MessageCircle className="w-6 h-6" />
+                </div>
+              </div>
+            </button>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div className="bg-card rounded-2xl p-4 shadow-card border border-border">
-            <div className="w-9 h-9 rounded-xl bg-info/10 grid place-items-center text-info mb-3">
-              <UserPlus className="w-5 h-5" />
-            </div>
-            <p className="text-2xl font-bold text-foreground">{safeKpis.newLeads}</p>
-            <p className="text-xs text-muted-foreground">Leads nuevos</p>
-            <KpiTrend value={safeKpis.newLeadsChange} />
-          </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-card rounded-2xl p-4 shadow-card border border-border">
+                <div className="w-9 h-9 rounded-xl bg-info/10 grid place-items-center text-info mb-3">
+                  <UserPlus className="w-5 h-5" />
+                </div>
+                <p className="text-2xl font-bold text-foreground">{safeKpis.newLeads}</p>
+                <p className="text-xs text-muted-foreground">Leads nuevos</p>
+                <KpiTrend value={safeKpis.newLeadsChange} />
+              </div>
 
-          <div className="bg-card rounded-2xl p-4 shadow-card border border-border">
-            <div className="w-9 h-9 rounded-xl bg-warning/15 grid place-items-center text-warning mb-3">
-              <Headphones className="w-5 h-5" />
+              <div className="bg-card rounded-2xl p-4 shadow-card border border-border">
+                <div className="w-9 h-9 rounded-xl bg-warning/15 grid place-items-center text-warning mb-3">
+                  <Headphones className="w-5 h-5" />
+                </div>
+                <p className="text-2xl font-bold text-foreground">{safeKpis.escalations}</p>
+                <p className="text-xs text-muted-foreground">Escalaciones</p>
+                <KpiTrend value={safeKpis.escalationsChange} />
+              </div>
             </div>
-            <p className="text-2xl font-bold text-foreground">{safeKpis.escalations}</p>
-            <p className="text-xs text-muted-foreground">Escalaciones</p>
-            <KpiTrend value={safeKpis.escalationsChange} />
-          </div>
-        </div>
+          </>
+        )}
 
         <div className="bg-card rounded-2xl p-4 shadow-card border border-border">
           <div className="flex items-center justify-between mb-4">

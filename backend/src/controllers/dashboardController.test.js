@@ -8,7 +8,7 @@ import {
   buildVehicleMatchIndex,
 } from "../utils/dashboardTopProducts.js";
 import { findInterestLeads, getDashboard, getTopProducts } from "./dashboardController.js";
-import { ClientLead, Conversation, OwnerNotification, Vehicle } from "../models/index.js";
+import { BotSetting, ClientLead, Conversation, OwnerNotification, Vehicle } from "../models/index.js";
 import { Op } from "sequelize";
 
 const ownerUserId = "11111111-1111-4111-8111-111111111111";
@@ -160,7 +160,7 @@ test("findInterestLeads con auth de vendedor filtra por leads asignados", async 
 });
 
 const stubDashboardModels = () => {
-  const calls = { leadCount: [], conversationCount: [], conversationFindAll: [], notificationCount: [], vehicleFindAll: [] };
+  const calls = { leadCount: [], conversationCount: [], conversationFindAll: [], notificationCount: [], vehicleFindAll: [], botSetting: [] };
   const originals = {
     leadCount: ClientLead.count,
     leadFindAll: ClientLead.findAll,
@@ -168,13 +168,15 @@ const stubDashboardModels = () => {
     conversationFindAll: Conversation.findAll,
     notificationCount: OwnerNotification.count,
     vehicleFindAll: Vehicle.findAll,
+    botSettingFindOne: BotSetting.findOne,
   };
-  ClientLead.count = async (q) => (calls.leadCount.push(q), 0);
+  ClientLead.count = async (q) => (calls.leadCount.push(q), calls.leadCount.length);
   ClientLead.findAll = async () => [];
-  Conversation.count = async (q) => (calls.conversationCount.push(q), 0);
+  Conversation.count = async (q) => (calls.conversationCount.push(q), 5);
   Conversation.findAll = async (q) => (calls.conversationFindAll.push(q), []);
-  OwnerNotification.count = async (q) => (calls.notificationCount.push(q), 0);
+  OwnerNotification.count = async (q) => (calls.notificationCount.push(q), 4);
   Vehicle.findAll = async (q) => (calls.vehicleFindAll.push(q), []);
+  BotSetting.findOne = async (q) => (calls.botSetting.push(q), { timezone: "America/Mexico_City" });
   const restore = () => {
     ClientLead.count = originals.leadCount;
     ClientLead.findAll = originals.leadFindAll;
@@ -182,54 +184,78 @@ const stubDashboardModels = () => {
     Conversation.findAll = originals.conversationFindAll;
     OwnerNotification.count = originals.notificationCount;
     Vehicle.findAll = originals.vehicleFindAll;
+    BotSetting.findOne = originals.botSettingFindOne;
   };
   return { calls, restore };
 };
 
-test("getDashboard de vendedor acota chats, leads y escalaciones a sus asignados", async () => {
+test("getDashboard de vendedor acota chats y leads a sus asignados", async () => {
   const { calls, restore } = stubDashboardModels();
   try {
     const res = createRes();
     await getDashboard(sellerReq(), res);
 
-    // Chats: tenant + JOIN requerido a leads asignados al vendedor.
+    // Chats en espera y serie semanal: tenant + JOIN a leads asignados al vendedor.
     for (const query of [...calls.conversationCount, ...calls.conversationFindAll]) {
       assert.equal(query.where.ownerUserId, ownerUserId);
       assert.equal(query.include.length, 1);
       assert.equal(query.include[0].required, true);
       assert.deepEqual(query.include[0].where, { assignedSellerUserId: sellerUserId });
     }
-    assert.equal(calls.conversationCount.length, 2);
+    assert.equal(calls.conversationCount.length, 1);
     assert.equal(calls.conversationFindAll.length, 1);
 
-    // Leads nuevos: solo los asignados.
+    // Hoy, mes y total: solo los asignados, sin eliminados.
+    assert.equal(calls.leadCount.length, 3);
     for (const query of calls.leadCount) {
       assert.equal(query.where.ownerUserId, ownerUserId);
       assert.equal(query.where.assignedSellerUserId, sellerUserId);
+      assert.ok(query.where.status);
     }
-    // Escalaciones: solo las recibidas por el vendedor.
-    for (const query of calls.notificationCount) assert.equal(query.where.ownerUserId, sellerUserId);
+    assert.ok(calls.leadCount[0].where.createdAt);
+    assert.ok(calls.leadCount[1].where.createdAt);
+    assert.equal(calls.leadCount[2].where.createdAt, undefined);
+    assert.equal(calls.notificationCount.length, 0);
     // El catálogo siempre es del tenant, nunca del id del vendedor.
     assert.equal(calls.vehicleFindAll[0].where.ownerUserId, ownerUserId);
+    assert.equal(calls.botSetting[0].where.ownerUserId, ownerUserId);
     assert.equal(res.payload.weeklyChats.length, 7);
+    assert.equal(res.payload.leadsToday, 1);
+    assert.equal(res.payload.leadsMonth, 2);
+    assert.equal(res.payload.leadsTotal, 3);
+    assert.equal(res.payload.activeChats, 0);
+    assert.equal(res.payload.newLeads, 0);
+    assert.equal(res.payload.escalations, 0);
   } finally {
     restore();
   }
 });
 
-test("getDashboard de admin ve todo el tenant sin joins por vendedor", async () => {
+test("getDashboard de admin conserva chats, leads del día y escalaciones", async () => {
   const { calls, restore } = stubDashboardModels();
   try {
-    await getDashboard(adminReq(), createRes());
+    const res = createRes();
+    await getDashboard(adminReq(), res);
     for (const query of [...calls.conversationCount, ...calls.conversationFindAll]) {
       assert.equal(query.where.ownerUserId, ownerUserId);
       assert.equal(query.include, undefined);
     }
+    assert.equal(calls.conversationCount.length, 2);
+    assert.equal(calls.leadCount.length, 2);
     for (const query of calls.leadCount) {
       assert.equal(query.where.ownerUserId, ownerUserId);
       assert.equal("assignedSellerUserId" in query.where, false);
+      assert.ok(query.where.createdAt);
     }
+    assert.equal(calls.notificationCount.length, 2);
     for (const query of calls.notificationCount) assert.equal(query.where.ownerUserId, ownerUserId);
+    assert.equal(calls.botSetting.length, 0);
+    assert.equal(res.payload.activeChats, 5);
+    assert.equal(res.payload.newLeads, 1);
+    assert.equal(res.payload.escalations, 4);
+    assert.equal(res.payload.leadsToday, 0);
+    assert.equal(res.payload.leadsMonth, 0);
+    assert.equal(res.payload.leadsTotal, 0);
   } finally {
     restore();
   }

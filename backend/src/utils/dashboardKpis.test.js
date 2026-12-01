@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calcDayOverDayChangePct, utcDayBounds } from "./dashboardKpis.js";
+import { calcDayOverDayChangePct, utcDayBounds, zonedDayBounds, zonedMonthStart } from "./dashboardKpis.js";
 
 test("calcDayOverDayChangePct returns rounded percent increase", () => {
   assert.equal(calcDayOverDayChangePct(3, 2), 50);
@@ -30,4 +30,16 @@ test("utcDayBounds returns UTC window for yesterday", () => {
   const { start, end } = utcDayBounds(now, -1);
   assert.equal(start.toISOString(), "2026-07-06T00:00:00.000Z");
   assert.equal(end.toISOString(), "2026-07-06T23:59:59.999Z");
+});
+
+test("zonedDayBounds usa el día de México, no el de UTC", () => {
+  const now = new Date("2026-12-01T04:00:00.000Z");
+  const { start, end } = zonedDayBounds(now, "America/Mexico_City", 0);
+  assert.equal(start.toISOString(), "2026-11-30T06:00:00.000Z");
+  assert.equal(end.toISOString(), "2026-12-01T05:59:59.999Z");
+});
+
+test("zonedMonthStart abre el mes calendario de México", () => {
+  const now = new Date("2026-12-01T18:00:00.000Z");
+  assert.equal(zonedMonthStart(now, "America/Mexico_City").toISOString(), "2026-12-01T06:00:00.000Z");
 });

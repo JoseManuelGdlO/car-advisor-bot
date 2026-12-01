@@ -90,9 +90,9 @@ export default function Perfil() {
   });
 
   const { data: kpis } = useQuery({
-    queryKey: ["kpis"],
+    queryKey: ["kpis", "seller"],
     queryFn: () => crmApi.getKpis(token!),
-    enabled: Boolean(token),
+    enabled: Boolean(token) && isSeller,
   });
 
   const { data: integrations = [], isLoading: integrationsLoading } = useQuery({
@@ -258,9 +258,9 @@ export default function Perfil() {
   });
 
   const safeKpis = {
-    activeChats: Number(kpis?.activeChats) || 0,
-    newLeads: Number(kpis?.newLeads) || 0,
-    escalations: Number(kpis?.escalations) || 0,
+    leadsToday: Number(kpis?.leadsToday) || 0,
+    leadsMonth: Number(kpis?.leadsMonth) || 0,
+    leadsTotal: Number(kpis?.leadsTotal) || 0,
   };
 
   const { userDirty, businessDirty } = useMemo(() => {
@@ -326,6 +326,27 @@ export default function Perfil() {
             </p>
           )}
         </div>
+        {isSeller ? (
+          <div className="grid grid-cols-3 gap-3">
+            {(
+              [
+                ["Leads de hoy", safeKpis.leadsToday],
+                ["Leads del mes", safeKpis.leadsMonth],
+                ["Leads totales", safeKpis.leadsTotal],
+              ] as const
+            ).map(([label, value]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => navigate("/clientes")}
+                className="bg-card rounded-2xl p-3 text-center shadow-card border border-border hover:bg-muted/40"
+              >
+                <p className="text-xl font-extrabold text-primary-dark">{value}</p>
+                <p className="text-[10px] font-semibold leading-tight text-muted-foreground">{label}</p>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <Accordion type="multiple" className="space-y-3">
           <AccordionItem
             value="cuenta"

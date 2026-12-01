@@ -110,6 +110,9 @@ export type DashboardKpisDto = {
   newLeadsChange: number;
   escalations: number;
   escalationsChange: number;
+  leadsToday: number;
+  leadsMonth: number;
+  leadsTotal: number;
   weeklyChats: number[];
   topProducts: TopProductDto[];
 };
