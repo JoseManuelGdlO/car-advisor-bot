@@ -10,7 +10,7 @@
     "db:seed": "sequelize-cli db:seed:all",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "NODE_ENV=test node --test \"src/**/*.test.js\""
+    "test": "cross-env NODE_ENV=test node --test \"src/**/*.test.js\""
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -31,6 +31,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "cross-env": "^10.1.0",
     "eslint": "^10.2.1",
     "globals": "^17.5.0",
     "nodemon": "^3.1.10",
