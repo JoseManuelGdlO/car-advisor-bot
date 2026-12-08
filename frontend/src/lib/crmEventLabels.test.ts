@@ -31,6 +31,13 @@ describe("formatConversationPreview", () => {
     expect(preview).not.toContain("https://fb.me/test-swift");
   });
 
+  it("resume un adjunto marcado sin mostrar la URL cruda", () => {
+    expect(formatConversationPreview("[Imagen] https://cdn.example.com/auto.jpg\nMira este auto")).toBe(
+      "Mira este auto",
+    );
+    expect(formatConversationPreview("[Imagen] https://cdn.example.com/auto.jpg")).toBe("Imagen");
+  });
+
   it("compacta fallback sin title/body", () => {
     const raw = "Hola\n\n📢 Entró desde campaña (Instagram)";
     expect(formatConversationPreview(raw, { compactCampaign: true })).toBe(

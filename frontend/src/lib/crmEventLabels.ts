@@ -72,13 +72,21 @@ function compactCampaignPreview(raw: string): string {
   return truncateOneLine(parts.join(" · "), LIST_PREVIEW_MAX_LEN);
 }
 
+const IMAGE_MARKER = /^\[Imagen\]\s+https?:\/\/\S+(?:\n([\s\S]*))?$/i;
+
+function previewImageMarker(raw: string): string | null {
+  const match = raw.match(IMAGE_MARKER);
+  if (!match) return null;
+  return (match[1] || "").trim() || "Imagen";
+}
+
 export function formatConversationPreview(
   lastMessage?: string | null,
   options?: FormatConversationPreviewOptions,
 ): string {
   const raw = String(lastMessage || "").trim();
   if (!raw) return "";
-  const labeled = CRM_EVENT_PREVIEW_LABELS[raw] || raw;
+  const labeled = previewImageMarker(raw) || CRM_EVENT_PREVIEW_LABELS[raw] || raw;
   if (options?.compactCampaign) {
     return compactCampaignPreview(labeled);
   }

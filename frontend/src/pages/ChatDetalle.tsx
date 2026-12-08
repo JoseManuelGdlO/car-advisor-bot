@@ -12,6 +12,7 @@ import { crmApi } from "@/services/crm";
 import { toast } from "sonner";
 import { normalizeApiError } from "@/lib/formErrors";
 import { buildTelHref, resolveClientDisplayPhone } from "@/lib/phone";
+import { parseAttachmentText } from "@/lib/chatAttachment";
 import { formatConversationPreview } from "@/lib/crmEventLabels";
 import { formatChatDayLabel, formatMessageTime, getZonedDayKey } from "@/lib/datetime";
 import { useBotTimezone } from "@/hooks/useBotTimezone";
@@ -56,27 +57,39 @@ type ChatMessageRow = {
   deliveryErrorCode?: number | null;
 };
 
-type ParsedAttachmentText = {
-  imageUrl: string;
-  caption: string;
-};
+function ChatImageAttachment({ imageUrl, caption }: { imageUrl: string; caption: string }) {
+  const [failed, setFailed] = useState(false);
 
-function parseAttachmentText(text: string): ParsedAttachmentText | null {
-  const raw = String(text || "").trim();
-  if (!raw) return null;
-
-  const imageOnlyMatch = raw.match(/^\[Imagen\]\s+(https?:\/\/\S+)$/i);
-  if (imageOnlyMatch) {
-    return { imageUrl: imageOnlyMatch[1], caption: "" };
+  if (failed) {
+    return (
+      <p className="leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+        {caption ? (
+          <>
+            {caption}
+            {"\n"}
+          </>
+        ) : null}
+        <a href={imageUrl} target="_blank" rel="noreferrer" className="underline break-all">
+          {imageUrl}
+        </a>
+      </p>
+    );
   }
 
-  const captionAndUrlMatch = raw.match(/^(.*)\n(https?:\/\/\S+)$/s);
-  if (!captionAndUrlMatch) return null;
-
-  const caption = captionAndUrlMatch[1].trim();
-  const imageUrl = captionAndUrlMatch[2].trim();
-  if (!imageUrl) return null;
-  return { imageUrl, caption };
+  return (
+    <div className="space-y-2">
+      {caption ? <p className="leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{caption}</p> : null}
+      <a href={imageUrl} target="_blank" rel="noreferrer" className="block">
+        <img
+          src={imageUrl}
+          alt="Imagen adjunta"
+          loading="lazy"
+          className="max-h-64 w-auto rounded-lg border border-border/50"
+          onError={() => setFailed(true)}
+        />
+      </a>
+    </div>
+  );
 }
 
 function normalizeConversationChannel(value: string): Channel {
@@ -379,17 +392,7 @@ export default function ChatDetalle() {
                     <p className="text-[10px] font-bold text-muted-foreground mb-1 uppercase tracking-wide">Sistema</p>
                   )}
                   {attachment ? (
-                    <div className="space-y-2">
-                      {attachment.caption ? <p className="leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{attachment.caption}</p> : null}
-                      <a href={attachment.imageUrl} target="_blank" rel="noreferrer" className="block">
-                        <img
-                          src={attachment.imageUrl}
-                          alt={attachment.caption || "Imagen adjunta"}
-                          loading="lazy"
-                          className="max-h-64 w-auto rounded-lg border border-border/50"
-                        />
-                      </a>
-                    </div>
+                    <ChatImageAttachment imageUrl={attachment.imageUrl} caption={attachment.caption} />
                   ) : (
                     <p className="leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                       {formatConversationPreview(m.text)}

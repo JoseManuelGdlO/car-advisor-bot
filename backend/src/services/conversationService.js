@@ -676,7 +676,7 @@ export const sendConversationAttachmentMessage = async ({
     throw new ApiError(400, `Outbound attachment is not supported for channel: ${channel}`);
   }
 
-  const storedText = normalizedCaption ? `${normalizedCaption}\n${url}` : `[Imagen] ${url}`;
+  const storedText = normalizedCaption ? `[Imagen] ${url}\n${normalizedCaption}` : `[Imagen] ${url}`;
   const persisted = {
     ownerUserId,
     conversationId,

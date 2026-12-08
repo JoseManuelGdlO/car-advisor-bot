@@ -209,4 +209,5 @@ test("sendConversationAttachmentMessage usa Graph image cuando provider es meta"
     link: "https://example.com/car.png",
     caption: "Imagen del vehiculo",
   });
+  assert.equal(lastCreated.text, "[Imagen] https://example.com/car.png\nImagen del vehiculo");
 });
