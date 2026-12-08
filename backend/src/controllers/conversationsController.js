@@ -2,7 +2,12 @@ import { z } from "zod";
 import { ChannelConversationContext, ClientLead, Conversation, Message, User } from "../models/index.js";
 import { ApiError } from "../utils/errors.js";
 import { setBotSessionDisabled } from "../services/botEngineClient.js";
-import { sendConversationAttachmentMessage, sendConversationTextMessage } from "../services/conversationService.js";
+import { sendConversationAttachmentMessage } from "../services/conversationService.js";
+import {
+  AWAITING_CLIENT_BLOCK_MESSAGE,
+  clearedAwaitingClientFields,
+  sendAdvisorConversationMessage,
+} from "../services/conversationReopenService.js";
 import { normalizeInboundChannel } from "../utils/integrationChannel.js";
 import { normalizePublicImageUrl } from "../utils/publicUrl.js";
 import { isSellerAuth, leadVisibilityWhere, resolveTenantOwnerId } from "../utils/tenantAccess.js";
@@ -59,12 +64,19 @@ export const sendMessageSchema = z.object({
 export const sendConversationMessage = async (req, res) => {
   const { text } = sendMessageSchema.parse(req.body || {});
   await findVisibleConversationOr404(req, req.params.id);
-  const message = await sendConversationTextMessage({
+  const message = await sendAdvisorConversationMessage({
     ownerUserId: resolveTenantOwnerId(req),
     conversationId: req.params.id,
     text,
+    senderUserId: req.auth?.userId || null,
   });
   return res.status(201).json(message);
+};
+
+export const cancelAwaitingClientReply = async (req, res) => {
+  const conv = await findVisibleConversationOr404(req, req.params.id);
+  await conv.update(clearedAwaitingClientFields());
+  return res.json(conv);
 };
 
 export const setControlSchema = z.object({
@@ -100,13 +112,14 @@ export const setConversationControl = async (req, res) => {
 export const sendConversationAttachment = async (req, res) => {
   const file = req.file;
   if (!file) throw new ApiError(400, "attachment file is required");
+  const conv = await findVisibleConversationOr404(req, req.params.id);
+  if (conv.awaitingClientReply) throw new ApiError(409, AWAITING_CLIENT_BLOCK_MESSAGE);
   const caption = String(req.body?.caption || "").trim();
   const protocol = req.get("x-forwarded-proto") || req.protocol || "http";
   const host = req.get("x-forwarded-host") || req.get("host");
   if (!host) throw new ApiError(400, "Unable to build attachment URL");
   const fallbackBase = `${protocol}://${host}`;
   const imageUrl = normalizePublicImageUrl(`/uploads/autobot/${file.filename}`, { fallbackBase });
-  await findVisibleConversationOr404(req, req.params.id);
   const message = await sendConversationAttachmentMessage({
     ownerUserId: resolveTenantOwnerId(req),
     conversationId: req.params.id,

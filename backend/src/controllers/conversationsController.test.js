@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { ChannelConversationContext, Conversation } from "../models/index.js";
 import { sellerLeadAssignmentDeps } from "../services/sellerLeadAssignment.js";
 import { ApiError } from "../utils/errors.js";
-import { sendConversationAttachment, sendMessageSchema, setControlSchema, setConversationControl } from "./conversationsController.js";
+import {
+  cancelAwaitingClientReply,
+  sendConversationAttachment,
+  sendMessageSchema,
+  setControlSchema,
+  setConversationControl,
+} from "./conversationsController.js";
 
 test("sendMessageSchema acepta payload valido", () => {
   const payload = sendMessageSchema.parse({ text: "Hola cliente" });
@@ -83,4 +89,69 @@ test("sendConversationAttachment falla cuando falta archivo adjunto", async () =
       return true;
     }
   );
+});
+
+test("sendConversationAttachment 409 mientras se espera al cliente", async () => {
+  const adminId = "550e8400-e29b-41d4-a716-446655440000";
+  const originalFind = Conversation.findOne;
+  Conversation.findOne = async () => ({
+    id: "conv-1",
+    ownerUserId: adminId,
+    awaitingClientReply: true,
+    client: {},
+  });
+  try {
+    await assert.rejects(
+      () =>
+        sendConversationAttachment(
+          {
+            auth: { type: "user", userId: adminId, role: "admin", tenantOwnerUserId: adminId },
+            body: {},
+            params: { id: "conv-1" },
+            file: { filename: "foto.jpg" },
+            get: () => "localhost",
+            protocol: "http",
+          },
+          { status() {}, json() {} },
+        ),
+      (error) => error instanceof ApiError && error.status === 409 && /Cancela la espera/.test(error.message),
+    );
+  } finally {
+    Conversation.findOne = originalFind;
+  }
+});
+
+test("cancelAwaitingClientReply limpia la espera y conserva el control humano", async () => {
+  const adminId = "550e8400-e29b-41d4-a716-446655440000";
+  const originalFind = Conversation.findOne;
+  const conv = {
+    ownerUserId: adminId,
+    isHumanControlled: true,
+    awaitingClientReply: true,
+    pendingOutboundText: "guardado",
+    pendingOutboundFrom: "seller",
+    pendingOutboundByUserId: adminId,
+    pendingOutboundError: "falló",
+    async update(patch) {
+      Object.assign(this, patch);
+      return this;
+    },
+  };
+  Conversation.findOne = async () => conv;
+  try {
+    const res = { payload: null, json(value) { this.payload = value; return value; } };
+    await cancelAwaitingClientReply(
+      {
+        auth: { type: "user", userId: adminId, role: "admin", tenantOwnerUserId: adminId },
+        params: { id: "conv-1" },
+      },
+      res,
+    );
+    assert.equal(res.payload.awaitingClientReply, false);
+    assert.equal(res.payload.pendingOutboundText, null);
+    assert.equal(res.payload.pendingOutboundError, null);
+    assert.equal(res.payload.isHumanControlled, true);
+  } finally {
+    Conversation.findOne = originalFind;
+  }
 });

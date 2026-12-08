@@ -6,6 +6,7 @@ import { requireUserAuth } from "../middlewares/auth.js";
 import {
   getConversationMessages,
   listConversations,
+  cancelAwaitingClientReply,
   sendConversationAttachment,
   sendConversationMessage,
   setConversationControl,
@@ -26,5 +27,6 @@ const upload = multer({ storage });
 conversationsRoutes.get("/conversations", requireUserAuth, listConversations);
 conversationsRoutes.get("/conversations/:id/messages", requireUserAuth, getConversationMessages);
 conversationsRoutes.post("/conversations/:id/messages", requireUserAuth, sendConversationMessage);
+conversationsRoutes.post("/conversations/:id/cancel-awaiting-reply", requireUserAuth, cancelAwaitingClientReply);
 conversationsRoutes.post("/conversations/:id/attachments", requireUserAuth, upload.single("attachment"), sendConversationAttachment);
 conversationsRoutes.patch("/conversations/:id/control", requireUserAuth, setConversationControl);
