@@ -162,6 +162,9 @@ export type ConversationDto = {
     assignedSeller?: { id: string; name: string } | null;
   };
   isHumanControlled?: boolean;
+  awaitingClientReply?: boolean;
+  pendingOutboundText?: string | null;
+  pendingOutboundError?: string | null;
   messages?: ConversationMessageDto[];
 };
 

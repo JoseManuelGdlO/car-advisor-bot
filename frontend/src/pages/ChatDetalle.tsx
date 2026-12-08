@@ -26,6 +26,12 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AssignSellerSheet, type AssignSellerTarget } from "@/components/AssignSellerSheet";
 import { MessageDeliveryTicks } from "@/components/MessageDeliveryTicks";
+import {
+  CANCEL_AWAITING_TOAST,
+  awaitingClientBanner,
+  isComposerLocked,
+  outboundSendToast,
+} from "@/lib/awaitingClientReply";
 
 const QUICK_EMOJIS = ["😀", "👍", "🙏", "✅", "🚗", "💰", "📍", "⏰"];
 
@@ -44,6 +50,9 @@ type ConversationWithClient = {
   id: string;
   channel: string;
   isHumanControlled?: boolean;
+  awaitingClientReply?: boolean;
+  pendingOutboundText?: string | null;
+  pendingOutboundError?: string | null;
   client?: ChatClient;
 };
 
@@ -108,6 +117,10 @@ export default function ChatDetalle() {
   const conv = (conversations as ConversationWithClient[] | undefined)?.find((c) => c.id === id);
   const { data: messages } = useConversationMessagesQuery(id);
   const client = conv?.client;
+  const composerLocked = isComposerLocked(conv);
+  const awaitingBanner = awaitingClientBanner(conv);
+  const pendingError = String(conv?.pendingOutboundError || "").trim();
+  const seenAwaitingError = useRef<{ id?: string; error: string }>({ error: "" });
   const [draft, setDraft] = useState("");
   const [emojiOpen, setEmojiOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -146,17 +159,27 @@ export default function ChatDetalle() {
   };
 
   const handleAttachClick = () => {
+    if (composerLocked) return;
     fileInputRef.current?.click();
   };
 
   const sendMessageMutation = useMutation({
     mutationFn: (text: string) => crmApi.sendConversationMessage(token!, id!, { text }),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setDraft("");
       await refreshConversationData();
-      toast.success("Mensaje enviado.");
+      toast.success(outboundSendToast(result));
     },
     onError: (error: unknown) => toast.error(normalizeApiError(error, "No se pudo enviar el mensaje.").formError),
+  });
+
+  const cancelAwaitingMutation = useMutation({
+    mutationFn: () => crmApi.cancelAwaitingClientReply(token!, id!),
+    onSuccess: async () => {
+      await refreshConversationData();
+      toast.success(CANCEL_AWAITING_TOAST);
+    },
+    onError: (error: unknown) => toast.error(normalizeApiError(error, "No se pudo cancelar la espera.").formError),
   });
 
   const sendAttachmentMutation = useMutation({
@@ -195,6 +218,7 @@ export default function ChatDetalle() {
   };
 
   const handleSend = async () => {
+    if (composerLocked) return;
     const text = draft.trim();
     if (!text) {
       toast.error("Escribe un mensaje antes de enviar.");
@@ -212,6 +236,14 @@ export default function ChatDetalle() {
     hasAutoScrolledRef.current = false;
     isNearBottomRef.current = true;
   }, [id]);
+
+  useEffect(() => {
+    const previous = seenAwaitingError.current;
+    const sameChat = previous.id === id;
+    seenAwaitingError.current = { id, error: pendingError };
+    if (!sameChat || !pendingError || previous.error) return;
+    toast.error(pendingError);
+  }, [id, pendingError]);
 
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
@@ -411,13 +443,33 @@ export default function ChatDetalle() {
         })}
       </div>
 
+      {awaitingBanner ? (
+        <div className="border-t border-border bg-muted/70 px-4 py-3 space-y-2">
+          <p className="text-xs text-foreground">{awaitingBanner.title}</p>
+          {awaitingBanner.pendingText ? (
+            <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              {awaitingBanner.pendingText}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => cancelAwaitingMutation.mutate()}
+            disabled={cancelAwaitingMutation.isPending}
+            className="text-[11px] font-bold text-primary uppercase touch-manipulation py-1"
+          >
+            {cancelAwaitingMutation.isPending ? "Cancelando..." : "Cancelar espera"}
+          </button>
+        </div>
+      ) : null}
+
       {/* Input */}
       <div className="border-t border-border bg-card px-2 py-2 flex items-center gap-2">
         <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="min-h-[44px] min-w-[44px] shrink-0 grid place-items-center rounded-full text-muted-foreground hover:bg-muted touch-manipulation"
+              disabled={composerLocked}
+              className="min-h-[44px] min-w-[44px] shrink-0 grid place-items-center rounded-full text-muted-foreground hover:bg-muted touch-manipulation disabled:opacity-40"
               aria-label="Emojis"
             >
               <Smile className="w-5 h-5" />
@@ -446,14 +498,15 @@ export default function ChatDetalle() {
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Escribe un mensaje…"
-            className="flex-1 min-w-0 bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground py-2"
+            placeholder={composerLocked ? "Esperando respuesta del cliente…" : "Escribe un mensaje…"}
+            disabled={composerLocked}
+            className="flex-1 min-w-0 bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground py-2 disabled:cursor-not-allowed"
           />
           <button
             type="button"
             onClick={handleAttachClick}
-            disabled={sendAttachmentMutation.isPending}
-            className="min-h-[44px] min-w-[44px] shrink-0 grid place-items-center text-muted-foreground touch-manipulation"
+            disabled={composerLocked || sendAttachmentMutation.isPending}
+            className="min-h-[44px] min-w-[44px] shrink-0 grid place-items-center text-muted-foreground touch-manipulation disabled:opacity-40"
             aria-label="Adjuntar archivo"
           >
             <Paperclip className="w-4 h-4" />
@@ -462,8 +515,8 @@ export default function ChatDetalle() {
         <button
           type="button"
           onClick={handleSend}
-          disabled={sendMessageMutation.isPending}
-          className="min-h-[44px] min-w-[44px] shrink-0 grid place-items-center rounded-full bg-primary text-primary-foreground shadow-green touch-manipulation"
+          disabled={composerLocked || sendMessageMutation.isPending}
+          className="min-h-[44px] min-w-[44px] shrink-0 grid place-items-center rounded-full bg-primary text-primary-foreground shadow-green touch-manipulation disabled:opacity-40"
           aria-label="Enviar"
         >
           <Send className="w-4 h-4" />
