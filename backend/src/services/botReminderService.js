@@ -6,10 +6,12 @@ import { isWithinBotSchedule, toBotSettingsDto } from "../utils/botSettings.js";
 import { sendConversationTemplateMessage, sendConversationTextMessage } from "./conversationService.js";
 import { isPhoneBlacklisted } from "./phoneBlacklistService.js";
 import { getFollowupTemplate, isFollowupTemplateApproved } from "./whatsappFollowupTemplateService.js";
+import { findLastClientMessageAt, isWhatsappCustomerWindowOpen } from "./whatsappCustomerWindow.js";
+
+export { findLastClientMessageAt, isWhatsappCustomerWindowOpen };
 
 const BOT_LAST_MESSAGE_FROM = ["bot", "assistant"];
 const SUPPORTED_CHANNELS = ["whatsapp", "instagram"];
-const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 let intervalTimer = null;
 let bootTimer = null;
@@ -22,19 +24,6 @@ export const buildReminderOutboundText = ({ reminderMessage, lastBotText }) => {
   if (!lastBot) return null;
   if (!reminder || reminder === lastBot) return lastBot;
   return `${reminder}\n\n${lastBot}`;
-};
-
-export function isWhatsappCustomerWindowOpen(lastClientAt, now = Date.now()) {
-  if (!lastClientAt) return false;
-  return now - new Date(lastClientAt).getTime() < CUSTOMER_WINDOW_MS;
-}
-
-export const findLastClientMessageAt = async (conversationId) => {
-  const row = await Message.findOne({
-    where: { conversationId, from: "client" },
-    order: [["createdAt", "DESC"]],
-  });
-  return row?.createdAt ?? null;
 };
 
 export async function getApprovedFollowupForOwner(ownerUserId) {
