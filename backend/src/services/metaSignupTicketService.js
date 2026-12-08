@@ -109,9 +109,14 @@ export async function completeMetaSignupTicket(input = {}, deps = {}) {
       businessId: input.businessId ? String(input.businessId) : null,
       event: event || null,
     });
-    const followupTemplateError = String(signup?.followupTemplateError || "").trim() || null;
-    await row.update({ status: "completed", errorMessage: followupTemplateError });
-    return { ok: true, ...completedSignupFields(followupTemplateError) };
+    const warnings = templateWarnings(signup);
+    await row.update({ status: "completed", errorMessage: warnings.warning });
+    return {
+      ok: true,
+      ...completedSignupFields(warnings.warning),
+      followupTemplateError: warnings.followupTemplateError,
+      reopenTemplateError: warnings.reopenTemplateError,
+    };
   } catch (error) {
     const message = publicErrorMessage(error);
     await row.update({ status: "failed", errorMessage: message });
@@ -132,12 +137,20 @@ export async function previewSignupTicket(ticket) {
   return { ok: true };
 }
 
-function completedSignupFields(followupTemplateError) {
-  const warning = String(followupTemplateError || "").trim() || null;
+function templateWarnings(signup) {
+  const followupTemplateError = String(signup?.followupTemplateError || "").trim() || null;
+  const reopenTemplateError = String(signup?.reopenTemplateError || "").trim() || null;
+  const warning = [followupTemplateError, reopenTemplateError].filter(Boolean).join(" ").slice(0, 300) || null;
+  return { followupTemplateError, reopenTemplateError, warning };
+}
+
+function completedSignupFields(errorMessage) {
+  const warning = String(errorMessage || "").trim() || null;
   return {
     status: "completed",
     message: warning ? `${SIGNUP_TICKET_SUCCESS_MESSAGE} ${warning}` : SIGNUP_TICKET_SUCCESS_MESSAGE,
     followupTemplateError: warning,
+    reopenTemplateError: null,
   };
 }
 

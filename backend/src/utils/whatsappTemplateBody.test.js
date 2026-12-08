@@ -6,6 +6,9 @@ import {
   buildTextOnlyBodyComponents,
   bodyTextFromComponents,
   generateFollowupTemplateName,
+  generateReopenTemplateName,
+  isFollowupTemplateName,
+  isReopenTemplateName,
 } from "./whatsappTemplateBody.js";
 
 test("assertTextOnlyTemplateBody rechaza vacío", () => {
@@ -36,4 +39,11 @@ test("buildTextOnlyBodyComponents no incluye example", () => {
 test("generateFollowupTemplateName usa prefijo cab_sg_", () => {
   const name = generateFollowupTemplateName();
   assert.match(name, /^cab_sg_[a-f0-9]{8}$/);
+});
+
+test("generateReopenTemplateName usa prefijo cab_re_ y no choca con seguimiento", () => {
+  const name = generateReopenTemplateName();
+  assert.match(name, /^cab_re_[a-f0-9]{8}$/);
+  assert.equal(isReopenTemplateName(name), true);
+  assert.equal(isFollowupTemplateName(name), false);
 });

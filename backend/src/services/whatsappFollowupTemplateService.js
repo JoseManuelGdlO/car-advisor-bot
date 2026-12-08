@@ -1,17 +1,16 @@
-import { env } from "../config/env.js";
 import { BotSetting, ChannelIntegration, WhatsappMessageTemplate } from "../models/index.js";
 import { ApiError } from "../utils/errors.js";
 import {
   META_FOLLOWUP_DEFAULT_BODY,
   META_FOLLOWUP_DISPLAY_NAME,
   TEMPLATE_CATEGORY,
-  TEMPLATE_LANGUAGE,
   TEMPLATE_PURPOSE_FOLLOWUP,
   assertTextOnlyTemplateBody,
   bodyTextFromComponents,
   buildTextOnlyBodyComponents,
   generateFollowupTemplateName,
   isFollowupTemplateName,
+  resolveTemplateLanguage,
 } from "../utils/whatsappTemplateBody.js";
 import {
   META_WHATSAPP_PROVIDER,
@@ -71,7 +70,7 @@ function isRejected(row) {
 }
 
 function templateLanguage() {
-  return env.meta.templateLanguage || TEMPLATE_LANGUAGE;
+  return resolveTemplateLanguage();
 }
 
 function resolveFollowupBody(body) {

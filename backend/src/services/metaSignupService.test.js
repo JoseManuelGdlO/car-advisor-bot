@@ -149,6 +149,7 @@ test("completeEmbeddedSignup sin wabaId usa el único target id del token", asyn
     ownerUserId: "owner-1",
     code: "AUTH_CODE",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "waba_from_token");
@@ -229,6 +230,7 @@ test("completeEmbeddedSignup sin wabaId elige el único target id que lista núm
     ownerUserId: "owner-1",
     code: "AUTH_CODE",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "1704339514009532");
@@ -306,6 +308,7 @@ test("completeEmbeddedSignup sin wabaId usa el target id que contiene el phoneNu
     code: "AUTH_CODE",
     phoneNumberId: "pn_b",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "waba_b");
@@ -399,6 +402,7 @@ test("completeEmbeddedSignup sin wabaId elige el número dado de alta más tarde
     ownerUserId: "owner-1",
     code: "AUTH_CODE",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "1704339514009532");
@@ -476,6 +480,7 @@ test("completeEmbeddedSignup sin wabaId entiende last_onboarded_time en segundos
     ownerUserId: "owner-1",
     code: "AUTH_CODE",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "waba_new");
@@ -560,6 +565,7 @@ test("completeEmbeddedSignup sin fecha descarta el WABA propio del portafolio", 
     ownerUserId: "owner-1",
     code: "AUTH_CODE",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "1704339514009532");
@@ -661,6 +667,7 @@ test("completeEmbeddedSignup sin fecha elige el número que sigue en la app de W
     ownerUserId: "owner-1",
     code: "AUTH_CODE",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "1704339514009532");
@@ -775,6 +782,7 @@ test("completeEmbeddedSignup sin fecha elige el número que aún no tiene califi
     ownerUserId: "owner-1",
     code: "AUTH_CODE",
     ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.wabaId, "1704339514009532");
@@ -830,6 +838,7 @@ test("completeEmbeddedSignup 400 si varios target ids tienen números y no hay p
         ownerUserId: "owner-1",
         code: "AUTH_CODE",
         ensureFollowupDefault: async () => ({ created: false }),
+    ensureReopenDefault: async () => ({ created: false }),
       }),
     (err) =>
       err instanceof ApiError &&
@@ -914,6 +923,7 @@ test("completeEmbeddedSignup intercambia el código y guarda ChannelIntegration"
     wabaId: "waba_1",
     event: "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING",
     ensureFollowupDefault,
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(created.ownerUserId, "owner-1");
@@ -1045,6 +1055,7 @@ test("completeEmbeddedSignup devuelve el fallo de plantilla y no revierte creden
     code: "AUTH_CODE",
     wabaId: "waba_1",
     ensureFollowupDefault,
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(ensureCalled, true);
@@ -1056,6 +1067,43 @@ test("completeEmbeddedSignup devuelve el fallo de plantilla y no revierte creden
   assert.equal(created.lastError, result.followupTemplateError);
   assert.equal(credCreated.isActive, true);
   assert.equal(credUpdateAfterCreate, false);
+});
+
+test("completeEmbeddedSignup conserva la conexión si falla la plantilla de reapertura", async () => {
+  env.meta.appId = "app-id";
+  env.meta.configId = "cfg-id";
+  env.meta.appSecret = "app-secret";
+  env.meta.accessToken = "";
+  mockGraphSignupFetch();
+
+  ChannelIntegration.findAll = async () => [];
+  ChannelIntegration.findOne = async () => null;
+  let created;
+  ChannelIntegration.create = async (data) => {
+    created = { id: "int_meta", ...data, update: async (patch) => Object.assign(created, patch) };
+    return created;
+  };
+  ChannelCredential.update = async () => [1];
+  ChannelCredential.create = async (data) => ({ id: "cred_meta", ...data });
+
+  const result = await completeEmbeddedSignup({
+    ownerUserId: "owner-1",
+    code: "AUTH_CODE",
+    wabaId: "waba_1",
+    ensureFollowupDefault: async () => {
+      throw new Error("Graph down");
+    },
+    ensureReopenDefault: async () => {
+      throw new Error("Graph down");
+    },
+  });
+
+  assert.equal(created.status, "active");
+  assert.match(result.followupTemplateError, /plantilla de seguimiento/);
+  assert.match(result.reopenTemplateError, /plantilla de reapertura/);
+  assert.match(created.lastError, /plantilla de seguimiento/);
+  assert.match(created.lastError, /plantilla de reapertura/);
+  assert.equal(result.provider, "meta");
 });
 
 test("completeEmbeddedSignup 409 si el número pertenece a otra cuenta", async () => {
@@ -1118,6 +1166,7 @@ test("completeEmbeddedSignup con coexistencia hace POST smb_app_data y no revier
     wabaId: "waba_1",
     event: "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING",
     ensureFollowupDefault: async () => ({ created: true }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   const sync = requested.find((row) => row.url.includes("/smb_app_data"));
@@ -1146,6 +1195,7 @@ test("completeEmbeddedSignup sin coexistencia no llama smb_app_data", async () =
     wabaId: "waba_1",
     event: "FINISH",
     ensureFollowupDefault: async () => ({ created: true }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(result.coexistenceEnabled, false);
@@ -1166,6 +1216,7 @@ test("completeEmbeddedSignup resuelve si debug_token falla", async () => {
     wabaId: "waba_1",
     event: "FINISH",
     ensureFollowupDefault: async () => ({ created: true }),
+    ensureReopenDefault: async () => ({ created: false }),
   });
 
   assert.equal(requested.some((row) => row.url.includes("debug_token")), true);
