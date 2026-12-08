@@ -66,6 +66,8 @@ test("mensaje de texto usa body y dígitos Graph sin JID", () => {
   assert.equal(n.tenantId, null);
   assert.equal(n.isInboundMessage, true);
   assert.equal(n.unsupportedMediaOnly, false);
+  assert.equal(n.imageMedia, null);
+  assert.equal(rows[0].imageMedia, null);
   assert.equal(n.displayPhone, "5215512345678");
   assert.equal(n.profileName, null);
   assert.equal(String(n.externalUserId).includes("@s.whatsapp.net"), false);
@@ -129,7 +131,36 @@ test("imagen/audio/documento sin texto marca unsupportedMediaOnly", () => {
     assert.equal(rows.length, 1, type);
     assert.equal(rows[0].unsupportedMediaOnly, true, type);
     assert.equal(rows[0].text, "", type);
+    if (type === "image") {
+      assert.deepEqual(rows[0].imageMedia, { id: "media-1", mimeType: "application/octet-stream" });
+      const n = toNormalizedWhatsappCloudEvent({ integration, credentials, event: rows[0] });
+      assert.deepEqual(n.imageMedia, { id: "media-1", mimeType: "application/octet-stream" });
+    } else {
+      assert.equal(rows[0].imageMedia, null, type);
+    }
   }
+});
+
+test("imagen con caption conserva imageMedia y no marca unsupportedMediaOnly", () => {
+  const body = textFixture();
+  body.entry[0].changes[0].value.messages[0] = {
+    from: "5215512345678",
+    id: "wamid.imgcap",
+    timestamp: "1700000000",
+    type: "image",
+    image: { id: "media-9", mime_type: "image/JPEG", caption: "Mira este auto" },
+  };
+
+  const rows = expandWhatsappCloudInboundMessages(body);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].text, "Mira este auto");
+  assert.equal(rows[0].unsupportedMediaOnly, false);
+  assert.deepEqual(rows[0].imageMedia, { id: "media-9", mimeType: "image/jpeg" });
+
+  const n = toNormalizedWhatsappCloudEvent({ integration, credentials, event: rows[0] });
+  assert.equal(n.text, "Mira este auto");
+  assert.equal(n.unsupportedMediaOnly, false);
+  assert.deepEqual(n.imageMedia, { id: "media-9", mimeType: "image/jpeg" });
 });
 
 test("message.referral CTWA mapea adContext para formatCampaignCrmMessage", () => {

@@ -16,6 +16,7 @@ import {
   sendWhatsappTypingIndicator,
 } from "./metaWhatsappClient.js";
 import { markCloudDeliveryFailed, stampCloudDelivery } from "./whatsappDeliveryService.js";
+import { storeInboundWhatsappImage } from "./whatsappInboundImageStore.js";
 
 /** CRM: resumen cuando el usuario envía solo media/adjuntos (sin invocar el bot). */
 export const UNSUPPORTED_INBOUND_CRM_CLIENT_MESSAGE =
@@ -181,9 +182,28 @@ export const ingestWhatsappCloudEvent = async ({ normalizedEvent, credentials })
     return { ok: true, blocked: true };
   }
 
-  const clientCrmMessage = unsupportedMediaOnly
+  let clientCrmMessage = unsupportedMediaOnly
     ? UNSUPPORTED_INBOUND_CRM_CLIENT_MESSAGE
     : formatCampaignCrmMessage(incomingMessage, normalizedEvent.adContext);
+
+  const imageMediaId = String(normalizedEvent.imageMedia?.id || "").trim();
+  if (imageMediaId) {
+    try {
+      const stored = await storeInboundWhatsappImage({
+        mediaId: imageMediaId,
+        mimeType: normalizedEvent.imageMedia?.mimeType || null,
+        accessToken: credentials?.accessToken,
+      });
+      const captionCrm = formatCampaignCrmMessage(incomingMessage, normalizedEvent.adContext);
+      clientCrmMessage = captionCrm ? `[Imagen] ${stored.publicUrl}\n${captionCrm}` : `[Imagen] ${stored.publicUrl}`;
+    } catch (error) {
+      logWaCloud("inbound image download failed", {
+        messageId: normalizedEvent.messageId,
+        message: error?.message,
+      });
+    }
+  }
+
   const profileName = String(normalizedEvent.profileName || "").trim();
 
   try {

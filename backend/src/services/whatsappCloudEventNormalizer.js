@@ -18,6 +18,16 @@ const toTimestampMs = (value) => {
   return ts < 1e12 ? ts * 1000 : ts;
 };
 
+const readImageMedia = (message) => {
+  if (asTrimmed(message?.type).toLowerCase() !== "image") return null;
+  const id = asTrimmed(message?.image?.id);
+  if (!id) return null;
+  return {
+    id,
+    mimeType: asTrimmed(message?.image?.mime_type).toLowerCase() || null,
+  };
+};
+
 const readMessageText = (message) => {
   const type = asTrimmed(message?.type).toLowerCase();
   const fromText = asTrimmed(message?.text?.body);
@@ -114,6 +124,7 @@ export const expandWhatsappCloudStatuses = (body) => {
  *   text: string;
  *   timestampMs: number;
  *   unsupportedMediaOnly: boolean;
+ *   imageMedia: null | { id: string, mimeType: string | null };
  *   adContext: null | object;
  *   profileName: null | string;
  * }>}
@@ -150,6 +161,7 @@ export const expandWhatsappCloudInboundMessages = (body) => {
           text,
           timestampMs: toTimestampMs(message?.timestamp),
           unsupportedMediaOnly,
+          imageMedia: readImageMedia(message),
           adContext: adContextFromReferral(message?.referral),
           profileName: namesByWaId.get(from) || null,
         });
@@ -179,6 +191,9 @@ export const toNormalizedWhatsappCloudEvent = ({ integration, credentials, event
     eventType: "whatsapp.messaging",
     text: event.text,
     unsupportedMediaOnly: Boolean(event.unsupportedMediaOnly),
+    imageMedia: event.imageMedia?.id
+      ? { id: asTrimmed(event.imageMedia.id), mimeType: asNullableString(event.imageMedia.mimeType) }
+      : null,
     adContext: event.adContext || null,
     profileName: asNullableString(event.profileName),
     isInboundMessage: true,

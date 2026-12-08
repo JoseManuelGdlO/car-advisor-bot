@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { env } from "../config/env.js";
 import {
   BlackListEntry,
@@ -16,8 +18,61 @@ import {
 import { _resetMessageDebounceBufferForTests } from "./messageDebounceBuffer.js";
 import {
   ingestWhatsappCloudEvent,
+  UNSUPPORTED_INBOUND_CRM_CLIENT_MESSAGE,
   UNSUPPORTED_INBOUND_OUTBOUND_REPLY,
 } from "./whatsappCloudWebhookIngestionService.js";
+
+const originalPublicUrl = process.env.BACKEND_PUBLIC_URL;
+
+const unlinkStoredImage = (text) => {
+  const match = String(text || "").match(/\/uploads\/autobot\/([^\s]+)/);
+  if (!match) return;
+  fs.rmSync(path.resolve(process.cwd(), "autobot", match[1]), { force: true });
+};
+
+const imageFetch = ({ graphBodies, onChat, mediaStatus = 200 } = {}) => async (url, options) => {
+  const u = String(url);
+  const method = String(options?.method || "GET").toUpperCase();
+  if (u.includes("/chat")) {
+    onChat?.(options);
+    return { ok: true, status: 200, text: async () => JSON.stringify({ reply: "Hola bot" }) };
+  }
+  if (u.includes("lookaside.fbsbx.com")) {
+    const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
+    return {
+      ok: true,
+      status: 200,
+      url: u,
+      headers: { get: () => String(bytes.byteLength) },
+      arrayBuffer: async () => bytes.buffer,
+      text: async () => "",
+    };
+  }
+  if (u.includes("graph.facebook.com") && method === "GET") {
+    return {
+      ok: mediaStatus >= 200 && mediaStatus < 300,
+      status: mediaStatus,
+      url: u,
+      headers: { get: () => null },
+      text: async () =>
+        JSON.stringify(
+          mediaStatus === 200
+            ? {
+                url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1",
+                mime_type: "image/jpeg",
+                file_size: 4,
+                id: "media-1",
+              }
+            : { error: { message: "bad media" } }
+        ),
+    };
+  }
+  if (u.includes("graph.facebook.com")) {
+    graphBodies?.push(JSON.parse(String(options?.body || "{}")));
+    return { ok: true, status: 200, text: async () => JSON.stringify({ messages: [{ id: "wamid.out" }] }) };
+  }
+  throw new Error(`unexpected fetch ${u}`);
+};
 
 const originalFetch = global.fetch;
 const originalDebounceMs = env.bot.messageDebounceMs;
@@ -133,6 +188,8 @@ test.beforeEach(() => {
 
 test.afterEach(() => {
   global.fetch = originalFetch;
+  if (originalPublicUrl == null) delete process.env.BACKEND_PUBLIC_URL;
+  else process.env.BACKEND_PUBLIC_URL = originalPublicUrl;
   env.bot.messageDebounceMs = originalDebounceMs;
   env.bot.engineUrl = originalEngineUrl;
   env.meta.graphApiVersion = originalGraphVersion;
@@ -231,6 +288,113 @@ test("media no soportada responde el texto fijo y no llama al bot", async () => 
   assert.deepEqual(graphBodies[1].typing_indicator, { type: "text" });
   assert.equal(graphBodies[2].type, "text");
   assert.equal(graphBodies[2].text.body, UNSUPPORTED_INBOUND_OUTBOUND_REPLY);
+});
+
+test("imagen sin caption se guarda como [Imagen] y el bot no se llama", async () => {
+  process.env.BACKEND_PUBLIC_URL = "https://api.example.com";
+  const graphBodies = [];
+  let botCalled = false;
+  global.fetch = imageFetch({
+    graphBodies,
+    onChat: () => {
+      botCalled = true;
+    },
+  });
+
+  try {
+    const result = await ingestWhatsappCloudEvent({
+      normalizedEvent: {
+        ...baseEvent,
+        eventId: "wamid.image",
+        messageId: "wamid.image",
+        text: "",
+        unsupportedMediaOnly: true,
+        imageMedia: { id: "media-1", mimeType: "image/jpeg" },
+      },
+      credentials,
+    });
+
+    const client = createdMessages.find((row) => row.from === "client");
+    assert.equal(result.ok, true);
+    assert.equal(result.unsupportedMediaOnly, true);
+    assert.equal(result.repliesSent, 1);
+    assert.equal(botCalled, false);
+    assert.match(client?.text || "", /^\[Imagen\] https:\/\/api\.example\.com\/uploads\/autobot\/\S+\.jpg$/);
+    assert.equal(graphBodies.at(-1).text.body, UNSUPPORTED_INBOUND_OUTBOUND_REPLY);
+  } finally {
+    unlinkStoredImage(createdMessages.find((row) => row.from === "client")?.text);
+  }
+});
+
+test("imagen con caption guarda el marcador y el bot recibe solo el caption", async () => {
+  process.env.BACKEND_PUBLIC_URL = "https://api.example.com";
+  const graphBodies = [];
+  const botCalls = [];
+  global.fetch = imageFetch({
+    graphBodies,
+    onChat: (options) => {
+      botCalls.push(JSON.parse(String(options?.body || "{}")));
+    },
+  });
+
+  try {
+    const result = await ingestWhatsappCloudEvent({
+      normalizedEvent: {
+        ...baseEvent,
+        eventId: "wamid.image-caption",
+        messageId: "wamid.image-caption",
+        text: "Mira este auto",
+        unsupportedMediaOnly: false,
+        imageMedia: { id: "media-1", mimeType: "image/jpeg" },
+      },
+      credentials,
+    });
+
+    const client = createdMessages.find((row) => row.from === "client");
+    assert.equal(result.ok, true);
+    assert.equal(result.repliesSent, 1);
+    assert.match(
+      client?.text || "",
+      /^\[Imagen\] https:\/\/api\.example\.com\/uploads\/autobot\/\S+\.jpg\nMira este auto$/
+    );
+    assert.equal(botCalls.length, 1);
+    assert.equal(botCalls[0].message, "Mira este auto");
+    assert.equal(graphBodies.at(-1).text.body, "Hola bot");
+  } finally {
+    unlinkStoredImage(createdMessages.find((row) => row.from === "client")?.text);
+  }
+});
+
+test("si Graph rechaza el media id, la foto sin caption sigue el camino de media no soportada", async () => {
+  const graphBodies = [];
+  let botCalled = false;
+  global.fetch = imageFetch({
+    graphBodies,
+    mediaStatus: 400,
+    onChat: () => {
+      botCalled = true;
+    },
+  });
+
+  const result = await ingestWhatsappCloudEvent({
+    normalizedEvent: {
+      ...baseEvent,
+      eventId: "wamid.image-fail",
+      messageId: "wamid.image-fail",
+      text: "",
+      unsupportedMediaOnly: true,
+      imageMedia: { id: "media-1", mimeType: "image/jpeg" },
+    },
+    credentials,
+  });
+
+  const client = createdMessages.find((row) => row.from === "client");
+  assert.equal(result.ok, true);
+  assert.equal(result.failed, undefined);
+  assert.equal(result.unsupportedMediaOnly, true);
+  assert.equal(botCalled, false);
+  assert.equal(client?.text, UNSUPPORTED_INBOUND_CRM_CLIENT_MESSAGE);
+  assert.equal(graphBodies.at(-1).text.body, UNSUPPORTED_INBOUND_OUTBOUND_REPLY);
 });
 
 test("si el pipeline falla tras persistir el recibo, no relanza y marca failed", async () => {
