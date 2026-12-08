@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AssignSellerSheet, type AssignSellerTarget } from "@/components/AssignSellerSheet";
+import { MessageDeliveryTicks } from "@/components/MessageDeliveryTicks";
 
 const QUICK_EMOJIS = ["😀", "👍", "🙏", "✅", "🚗", "💰", "📍", "⏰"];
 
@@ -51,6 +52,8 @@ type ChatMessageRow = {
   text: string;
   time: string;
   createdAt?: string;
+  deliveryStatus?: string | null;
+  deliveryErrorCode?: number | null;
 };
 
 type ParsedAttachmentText = {
@@ -392,8 +395,11 @@ export default function ChatDetalle() {
                       {formatConversationPreview(m.text)}
                     </p>
                   )}
-                  <p className="text-[10px] text-muted-foreground text-right mt-1">
-                    {formatMessageTime(m.createdAt, timeZone, m.time)}
+                  <p className="text-[10px] text-muted-foreground text-right mt-1 flex items-center justify-end gap-1">
+                    <span>{formatMessageTime(m.createdAt, timeZone, m.time)}</span>
+                    {mine && !isSystem ? (
+                      <MessageDeliveryTicks status={m.deliveryStatus} errorCode={m.deliveryErrorCode} />
+                    ) : null}
                   </p>
                 </div>
               </div>

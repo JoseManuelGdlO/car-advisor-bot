@@ -25,6 +25,7 @@ import { filterAssignableSellers, sellersApi } from "@/services/sellers";
 import { ListPagination } from "@/components/ListPagination";
 import { ListRowSkeleton } from "@/components/ListRowSkeleton";
 import { usePagedItems } from "@/hooks/usePagedItems";
+import { MessageDeliveryTicks } from "@/components/MessageDeliveryTicks";
 
 const channelFilters: { key: "all" | Channel; label: string }[] = [
   { key: "all", label: "Todos" },
@@ -267,6 +268,7 @@ export default function Conversaciones() {
                         <p className={cn("text-xs truncate", c.unread > 0 ? "text-foreground font-medium" : "text-muted-foreground")}>
                           {formatConversationPreview(c.lastMessage, { compactCampaign: true })}
                         </p>
+                        <MessageDeliveryTicks status={c.lastDeliveryStatus} />
                         {c.unread > 0 && (
                           <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-primary text-primary-foreground text-[10px] font-bold grid place-items-center">
                             {c.unread}

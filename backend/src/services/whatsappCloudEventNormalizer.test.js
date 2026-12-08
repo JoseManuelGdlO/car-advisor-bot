@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { formatCampaignCrmMessage } from "../utils/campaignCrmMessage.js";
 import {
   expandWhatsappCloudInboundMessages,
+  expandWhatsappCloudStatuses,
   toNormalizedWhatsappCloudEvent,
 } from "./whatsappCloudEventNormalizer.js";
 
@@ -187,4 +188,40 @@ test("statuses sin messages no produce inbound", () => {
     ],
   });
   assert.deepEqual(rows, []);
+});
+
+test("expandWhatsappCloudStatuses lee sent, delivered, read y failed", () => {
+  const rows = expandWhatsappCloudStatuses({
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        id: "WABA_ID",
+        changes: [
+          {
+            field: "messages",
+            value: {
+              statuses: [
+                { id: "wamid.1", status: "sent", recipient_id: "526241681528" },
+                { id: "wamid.2", status: "delivered", recipient_id: "526241681528" },
+                { id: "wamid.3", status: "read", recipient_id: "526241681528" },
+                {
+                  id: "wamid.4",
+                  status: "failed",
+                  recipient_id: "526241681528",
+                  errors: [{ code: 131026, title: "Message undeliverable" }],
+                },
+                { id: "wamid.5", status: "played", recipient_id: "526241681528" },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(rows, [
+    { providerMessageId: "wamid.1", status: "sent", recipientId: "526241681528", errorCode: null },
+    { providerMessageId: "wamid.2", status: "delivered", recipientId: "526241681528", errorCode: null },
+    { providerMessageId: "wamid.3", status: "read", recipientId: "526241681528", errorCode: null },
+    { providerMessageId: "wamid.4", status: "failed", recipientId: "526241681528", errorCode: 131026 },
+  ]);
 });

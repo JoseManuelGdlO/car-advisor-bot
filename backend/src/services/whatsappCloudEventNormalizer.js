@@ -62,9 +62,49 @@ const profileNameByWaId = (contacts) => {
   return map;
 };
 
+const DELIVERY_STATUS_NAMES = new Set(["sent", "delivered", "read", "failed"]);
+
+const readStatusErrorCode = (status) => {
+  const errors = Array.isArray(status?.errors) ? status.errors : [];
+  const code = Number(errors[0]?.code);
+  return Number.isFinite(code) ? code : null;
+};
+
+/**
+ * Acuses de entrega del mismo webhook `messages` (`value.statuses`).
+ * @param {object} body
+ * @returns {Array<{ providerMessageId: string, status: string, recipientId: string, errorCode: number | null }>}
+ */
+export const expandWhatsappCloudStatuses = (body) => {
+  if (!body || typeof body !== "object") return [];
+  if (String(body.object || "").toLowerCase() !== WHATSAPP_CLOUD_OBJECT) return [];
+
+  const out = [];
+  const entries = Array.isArray(body.entry) ? body.entry : [];
+  for (const entry of entries) {
+    const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+    for (const change of changes) {
+      const value = change?.value && typeof change.value === "object" ? change.value : {};
+      const statuses = Array.isArray(value.statuses) ? value.statuses : [];
+      for (const status of statuses) {
+        const providerMessageId = asTrimmed(status?.id);
+        const name = asTrimmed(status?.status).toLowerCase();
+        if (!providerMessageId || !DELIVERY_STATUS_NAMES.has(name)) continue;
+        out.push({
+          providerMessageId,
+          status: name,
+          recipientId: asTrimmed(status?.recipient_id),
+          errorCode: readStatusErrorCode(status),
+        });
+      }
+    }
+  }
+  return out;
+};
+
 /**
  * Expande el webhook `object: "whatsapp_business_account"` en mensajes inbound.
- * Los `statuses` (acks) no producen eventos inbound en fase 1.
+ * Los `statuses` salen por `expandWhatsappCloudStatuses` y no son mensajes.
  * @param {object} body
  * @returns {Array<{
  *   phoneNumberId: string;

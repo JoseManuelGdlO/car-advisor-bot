@@ -314,6 +314,50 @@ test("un fallo de ingesta no tumba el lote y el POST responde 200", async () => 
   assert.deepEqual(ingested, ["wamid.FAIL", "wamid.OK"]);
 });
 
+test("POST de statuses aplica el acuse aunque no haya mensaje entrante", async () => {
+  env.meta.webhookEnabled = true;
+  const applied = [];
+  const body = {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              statuses: [
+                {
+                  id: "wamid.out",
+                  status: "failed",
+                  recipient_id: "526241681528",
+                  errors: [{ code: 131026 }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const result = await handleMetaWhatsappWebhookBody(body, {
+    applyWhatsappDeliveryStatus: async (delivery) => {
+      applied.push(delivery);
+      return { ok: true, updated: true };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.statusUpdates, 1);
+  assert.equal(result.processed, 0);
+  assert.deepEqual(applied, [
+    {
+      providerMessageId: "wamid.out",
+      status: "failed",
+      recipientId: "526241681528",
+      errorCode: 131026,
+    },
+  ]);
+});
+
 test("POST sin mensajes ni template status sigue ignored", async () => {
   env.meta.webhookEnabled = true;
   const res = mockRes();

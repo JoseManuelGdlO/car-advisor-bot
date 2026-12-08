@@ -34,6 +34,11 @@ export default function ConversationModel(sequelize) {
       type: DataTypes.DATE,
       field: "last_time",
     },
+    lastDeliveryStatus: {
+      type: DataTypes.STRING(16),
+      allowNull: true,
+      field: "last_delivery_status",
+    },
     isHumanControlled: {
       type: DataTypes.BOOLEAN,
       allowNull: false,

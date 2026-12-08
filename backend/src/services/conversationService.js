@@ -17,6 +17,7 @@ import {
 } from "./integrationResolverService.js";
 import { sendInstagramImageMessage, sendInstagramTextMessage } from "./metaInstagramClient.js";
 import { sendWhatsappImage, sendWhatsappTemplate, sendWhatsappText } from "./metaWhatsappClient.js";
+import { metaErrorCode, readGraphMessageId } from "./whatsappDeliveryService.js";
 import { setBotSessionDisabled } from "./botEngineClient.js";
 import { sendPushToLeadRecipients } from "./leadNotificationService.js";
 import { runWithWcToken } from "./wcAuthCache.js";
@@ -158,6 +159,7 @@ export const upsertConversationEvent = async ({
   promotionSelection = {},
   purchasePreferences = {},
   contactMethod = null,
+  deliveryStatus = null,
 }) => {
   // Servicio compartido que centraliza reglas de persistencia y auto-reply por canal.
   if (!ownerUserId) throw new ApiError(500, "owner user is not configured");
@@ -321,12 +323,19 @@ export const upsertConversationEvent = async ({
   const isSystemMessage = normalizedFrom === "system";
   const isAssistantMessage = normalizedFrom === "assistant" || normalizedFrom === "bot";
   const shouldUpdatePreview = isInboundClientMessage || isSystemMessage || isAssistantMessage;
+  const outboundDelivery = isAssistantMessage ? deliveryStatus || null : null;
+  const previewDelivery = !shouldUpdatePreview
+    ? conv.lastDeliveryStatus ?? null
+    : isInboundClientMessage || isSystemMessage
+      ? null
+      : outboundDelivery;
   await conv.update({
     lastMessage: shouldUpdatePreview ? normalizedMessage : conv.lastMessage,
     lastTime: shouldUpdatePreview ? new Date() : conv.lastTime,
+    lastDeliveryStatus: previewDelivery,
   });
 
-  await Message.create({
+  const createdMessage = await Message.create({
     ownerUserId,
     conversationId: conv.id,
     from: normalizedFrom,
@@ -334,6 +343,7 @@ export const upsertConversationEvent = async ({
     platform: inboundChannel,
     phone: normalizedUserId,
     time: new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" }),
+    deliveryStatus: outboundDelivery,
   });
 
   if (isInboundClientMessage) {
@@ -371,6 +381,7 @@ export const upsertConversationEvent = async ({
     botSuppressed: !shouldAutoReply || isHumanControlled,
     suppressedReason: isHumanControlled ? "human_control" : suppressedReason,
     ownerUserId,
+    message: createdMessage,
   };
 };
 
@@ -394,7 +405,17 @@ const getConversationContext = async ({ ownerUserId, conversationId }) => {
 
 const ALLOWED_OUTBOUND_FROM = new Set(["seller", "assistant", "bot"]);
 
-const persistOutboundMessage = async ({ ownerUserId, conversationId, channel, text, phone, from = "seller" }) => {
+const persistOutboundMessage = async ({
+  ownerUserId,
+  conversationId,
+  channel,
+  text,
+  phone,
+  from = "seller",
+  providerMessageId = null,
+  deliveryStatus = null,
+  deliveryErrorCode = null,
+}) => {
   const sender = ALLOWED_OUTBOUND_FROM.has(from) ? from : "seller";
   const msg = await Message.create({
     ownerUserId,
@@ -404,15 +425,47 @@ const persistOutboundMessage = async ({ ownerUserId, conversationId, channel, te
     platform: channel,
     phone: String(phone || "").trim() || null,
     time: formatMessageTime(),
+    providerMessageId,
+    deliveryStatus,
+    deliveryErrorCode,
   });
   await Conversation.update(
     {
       lastMessage: msg.text,
       lastTime: new Date(),
+      lastDeliveryStatus: deliveryStatus,
     },
     { where: { id: conversationId, ownerUserId } }
   );
   return msg;
+};
+
+const captureCloudSend = async (send) => {
+  try {
+    const payload = await send();
+    return {
+      providerMessageId: readGraphMessageId(payload),
+      deliveryStatus: "sent",
+      deliveryErrorCode: null,
+    };
+  } catch (error) {
+    return {
+      error,
+      providerMessageId: null,
+      deliveryStatus: "failed",
+      deliveryErrorCode: metaErrorCode(error),
+    };
+  }
+};
+
+const persistCloudFailure = async (error, persisted) => {
+  await persistOutboundMessage({
+    ...persisted,
+    providerMessageId: null,
+    deliveryStatus: "failed",
+    deliveryErrorCode: metaErrorCode(error),
+  });
+  throw error;
 };
 
 export const sendConversationTextMessage = async ({
@@ -429,6 +482,7 @@ export const sendConversationTextMessage = async ({
   const recipient = String(context?.externalUserId || conversation.client?.phone || "").trim();
   if (!recipient) throw new ApiError(400, "Conversation recipient is not available");
 
+  let cloudDelivery = null;
   if (channel === "whatsapp") {
     if (!context?.channelIntegrationId) throw new ApiError(400, "Conversation is missing WhatsApp integration context");
     const integration = await ChannelIntegration.findByPk(context.channelIntegrationId);
@@ -437,12 +491,14 @@ export const sendConversationTextMessage = async ({
         ownerUserId,
         integrationId: integration.id,
       });
-      await sendWhatsappText({
-        phoneNumberId: credentials.phoneNumberId,
-        accessToken: credentials.accessToken,
-        to: recipient,
-        text: normalizedText,
-      });
+      cloudDelivery = await captureCloudSend(() =>
+        sendWhatsappText({
+          phoneNumberId: credentials.phoneNumberId,
+          accessToken: credentials.accessToken,
+          to: recipient,
+          text: normalizedText,
+        }),
+      );
     } else {
       const { credentials } = await resolveWhatsappConnectIntegrationById({
         ownerUserId,
@@ -474,13 +530,20 @@ export const sendConversationTextMessage = async ({
     throw new ApiError(400, `Outbound send is not supported for channel: ${channel}`);
   }
 
-  return persistOutboundMessage({
+  const persisted = {
     ownerUserId,
     conversationId,
     channel,
     text: normalizedText,
     phone: recipient,
     from: senderRole,
+  };
+  if (cloudDelivery?.error) return persistCloudFailure(cloudDelivery.error, persisted);
+  return persistOutboundMessage({
+    ...persisted,
+    providerMessageId: cloudDelivery?.providerMessageId ?? null,
+    deliveryStatus: cloudDelivery?.deliveryStatus ?? null,
+    deliveryErrorCode: cloudDelivery?.deliveryErrorCode ?? null,
   });
 };
 
@@ -512,21 +575,30 @@ export const sendConversationTemplateMessage = async ({
     ownerUserId,
     integrationId: integration.id,
   });
-  await sendWhatsappTemplate({
-    phoneNumberId: credentials.phoneNumberId,
-    accessToken: credentials.accessToken,
-    to: recipient,
-    name: templateName,
-    language,
-  });
+  const cloudDelivery = await captureCloudSend(() =>
+    sendWhatsappTemplate({
+      phoneNumberId: credentials.phoneNumberId,
+      accessToken: credentials.accessToken,
+      to: recipient,
+      name: templateName,
+      language,
+    }),
+  );
 
-  return persistOutboundMessage({
+  const persisted = {
     ownerUserId,
     conversationId,
     channel,
     text: persistText,
     phone: recipient,
     from: "assistant",
+  };
+  if (cloudDelivery.error) return persistCloudFailure(cloudDelivery.error, persisted);
+  return persistOutboundMessage({
+    ...persisted,
+    providerMessageId: cloudDelivery.providerMessageId,
+    deliveryStatus: cloudDelivery.deliveryStatus,
+    deliveryErrorCode: cloudDelivery.deliveryErrorCode,
   });
 };
 
@@ -544,6 +616,7 @@ export const sendConversationAttachmentMessage = async ({
   const recipient = String(context?.externalUserId || conversation.client?.phone || "").trim();
   if (!recipient) throw new ApiError(400, "Conversation recipient is not available");
   const normalizedCaption = String(caption || "").trim();
+  let cloudDelivery = null;
 
   if (channel === "whatsapp") {
     if (!context?.channelIntegrationId) throw new ApiError(400, "Conversation is missing WhatsApp integration context");
@@ -553,13 +626,15 @@ export const sendConversationAttachmentMessage = async ({
         ownerUserId,
         integrationId: integration.id,
       });
-      await sendWhatsappImage({
-        phoneNumberId: credentials.phoneNumberId,
-        accessToken: credentials.accessToken,
-        to: recipient,
-        imageUrl: url,
-        ...(normalizedCaption ? { caption: normalizedCaption } : {}),
-      });
+      cloudDelivery = await captureCloudSend(() =>
+        sendWhatsappImage({
+          phoneNumberId: credentials.phoneNumberId,
+          accessToken: credentials.accessToken,
+          to: recipient,
+          imageUrl: url,
+          ...(normalizedCaption ? { caption: normalizedCaption } : {}),
+        }),
+      );
     } else {
       const { credentials } = await resolveWhatsappConnectIntegrationById({
         ownerUserId,
@@ -602,12 +677,19 @@ export const sendConversationAttachmentMessage = async ({
   }
 
   const storedText = normalizedCaption ? `${normalizedCaption}\n${url}` : `[Imagen] ${url}`;
-  return persistOutboundMessage({
+  const persisted = {
     ownerUserId,
     conversationId,
     channel,
     text: storedText,
     phone: recipient,
+  };
+  if (cloudDelivery?.error) return persistCloudFailure(cloudDelivery.error, persisted);
+  return persistOutboundMessage({
+    ...persisted,
+    providerMessageId: cloudDelivery?.providerMessageId ?? null,
+    deliveryStatus: cloudDelivery?.deliveryStatus ?? null,
+    deliveryErrorCode: cloudDelivery?.deliveryErrorCode ?? null,
   });
 };
 

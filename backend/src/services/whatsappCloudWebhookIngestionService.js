@@ -15,6 +15,7 @@ import {
   sendWhatsappText,
   sendWhatsappTypingIndicator,
 } from "./metaWhatsappClient.js";
+import { markCloudDeliveryFailed, stampCloudDelivery } from "./whatsappDeliveryService.js";
 
 /** CRM: resumen cuando el usuario envía solo media/adjuntos (sin invocar el bot). */
 export const UNSUPPORTED_INBOUND_CRM_CLIENT_MESSAGE =
@@ -65,8 +66,8 @@ const markReceipt = async (receipt, status, errorMessage) => {
 };
 
 const persistAssistantReply = async ({ normalizedEvent, message }) => {
-  if (!message) return;
-  await upsertConversationEvent({
+  if (!message) return null;
+  const result = await upsertConversationEvent({
     ownerUserId: normalizedEvent.ownerUserId,
     userId: normalizedEvent.externalUserId,
     platform: "whatsapp",
@@ -75,7 +76,9 @@ const persistAssistantReply = async ({ normalizedEvent, message }) => {
     selectedCar: "",
     customerInfo: {},
     financingSelection: {},
+    deliveryStatus: "pending",
   });
+  return result.message || null;
 };
 
 const inboundMessageId = (normalizedEvent) =>
@@ -105,14 +108,23 @@ const sendCloudOutbound = async ({ credentials, to, type, text, imageUrl, docume
   const phoneNumberId = credentials?.phoneNumberId;
   const accessToken = credentials?.accessToken;
   if (type === "image") {
-    await sendWhatsappImage({ phoneNumberId, accessToken, to, imageUrl, caption });
-    return;
+    return sendWhatsappImage({ phoneNumberId, accessToken, to, imageUrl, caption });
   }
   if (type === "document") {
-    await sendWhatsappDocument({ phoneNumberId, accessToken, to, documentUrl, fileName, caption });
-    return;
+    return sendWhatsappDocument({ phoneNumberId, accessToken, to, documentUrl, fileName, caption });
   }
-  await sendWhatsappText({ phoneNumberId, accessToken, to, text });
+  return sendWhatsappText({ phoneNumberId, accessToken, to, text });
+};
+
+const sendAndStamp = async ({ messageRow, logMeta, sendArgs }) => {
+  logWaCloud("pipeline: send outbound", logMeta);
+  try {
+    const payload = await sendCloudOutbound(sendArgs);
+    if (messageRow) await stampCloudDelivery(messageRow, payload);
+  } catch (error) {
+    if (messageRow) await markCloudDeliveryFailed(messageRow, error);
+    throw error;
+  }
 };
 
 export const shouldIgnoreBlacklistedWhatsappEvent = ({ ownerUserId, displayPhone }) =>
@@ -205,16 +217,19 @@ export const ingestWhatsappCloudEvent = async ({ normalizedEvent, credentials })
     if (unsupportedMediaOnly) {
       await signalWhatsappPresence({ credentials, messageId: presenceMessageId, mode: "typing" });
       const replyText = UNSUPPORTED_INBOUND_OUTBOUND_REPLY;
-      await persistAssistantReply({ normalizedEvent, message: replyText });
-      logWaCloud("pipeline: send outbound", {
-        to: String(normalizedEvent.externalUserId || "").slice(0, 64),
-        type: "text",
-      });
-      await sendCloudOutbound({
-        credentials,
-        to: normalizedEvent.externalUserId,
-        type: "text",
-        text: replyText,
+      const messageRow = await persistAssistantReply({ normalizedEvent, message: replyText });
+      await sendAndStamp({
+        messageRow,
+        logMeta: {
+          to: String(normalizedEvent.externalUserId || "").slice(0, 64),
+          type: "text",
+        },
+        sendArgs: {
+          credentials,
+          to: normalizedEvent.externalUserId,
+          type: "text",
+          text: replyText,
+        },
       });
       await markReceipt(receipt, "processed");
       return { ok: true, conversationId: conversationResult.conversationId, repliesSent: 1, unsupportedMediaOnly: true };
@@ -259,20 +274,23 @@ export const ingestWhatsappCloudEvent = async ({ normalizedEvent, credentials })
           : replyText;
 
       if (!messageForCrm && !imageUrl && !documentUrl) continue;
-      await persistAssistantReply({ normalizedEvent, message: messageForCrm });
-      logWaCloud("pipeline: send outbound", {
-        to: String(normalizedEvent.externalUserId || "").slice(0, 64),
-        type: isImage ? "image" : isDocument ? "document" : "text",
-      });
-      await sendCloudOutbound({
-        credentials,
-        to: normalizedEvent.externalUserId,
-        type: isImage ? "image" : isDocument ? "document" : "text",
-        text: replyText,
-        imageUrl,
-        documentUrl,
-        fileName,
-        caption,
+      const messageRow = await persistAssistantReply({ normalizedEvent, message: messageForCrm });
+      await sendAndStamp({
+        messageRow,
+        logMeta: {
+          to: String(normalizedEvent.externalUserId || "").slice(0, 64),
+          type: isImage ? "image" : isDocument ? "document" : "text",
+        },
+        sendArgs: {
+          credentials,
+          to: normalizedEvent.externalUserId,
+          type: isImage ? "image" : isDocument ? "document" : "text",
+          text: replyText,
+          imageUrl,
+          documentUrl,
+          fileName,
+          caption,
+        },
       });
     }
 

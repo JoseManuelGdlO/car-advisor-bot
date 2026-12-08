@@ -2,9 +2,11 @@ import { env } from "../config/env.js";
 import { ApiError } from "../utils/errors.js";
 import {
   expandWhatsappCloudInboundMessages,
+  expandWhatsappCloudStatuses,
   toNormalizedWhatsappCloudEvent,
 } from "../services/whatsappCloudEventNormalizer.js";
 import { ingestWhatsappCloudEvent as defaultIngestWhatsappCloudEvent } from "../services/whatsappCloudWebhookIngestionService.js";
+import { applyWhatsappDeliveryStatus as defaultApplyWhatsappDeliveryStatus } from "../services/whatsappDeliveryService.js";
 import { resolveMetaWhatsappByPhoneNumberId as defaultResolveMetaWhatsappByPhoneNumberId } from "../services/integrationResolverService.js";
 import { applyTemplateStatusUpdate as defaultApplyTemplateStatusUpdate } from "../services/whatsappFollowupTemplateService.js";
 
@@ -56,12 +58,37 @@ export async function handleMetaWhatsappWebhookBody(
     applyTemplateStatusUpdate: applyStatus = defaultApplyTemplateStatusUpdate,
     ingestWhatsappCloudEvent: ingestEvent = defaultIngestWhatsappCloudEvent,
     resolveMetaWhatsappByPhoneNumberId: resolveByPhone = defaultResolveMetaWhatsappByPhoneNumberId,
+    applyWhatsappDeliveryStatus: applyDelivery = defaultApplyWhatsappDeliveryStatus,
   } = {}
 ) {
   const templateUpdates = extractTemplateStatusUpdates(body);
   const expanded = expandWhatsappCloudInboundMessages(body);
-  if (templateUpdates.length === 0 && expanded.length === 0) {
+  const deliveryStatuses = expandWhatsappCloudStatuses(body);
+  if (templateUpdates.length === 0 && expanded.length === 0 && deliveryStatuses.length === 0) {
     return { ok: true, ignored: true };
+  }
+
+  const statusResults = [];
+  for (const delivery of deliveryStatuses) {
+    logWaCloud("status", {
+      status: delivery.status,
+      recipientId: delivery.recipientId,
+      providerMessageId: delivery.providerMessageId,
+      ...(delivery.errorCode != null ? { code: delivery.errorCode } : {}),
+    });
+    try {
+      statusResults.push(await applyDelivery(delivery));
+    } catch (error) {
+      logWaCloud("status isolated", {
+        providerMessageId: delivery.providerMessageId,
+        message: error?.message || String(error),
+      });
+      statusResults.push({
+        ok: false,
+        isolated: true,
+        error: error?.message || "status failed",
+      });
+    }
   }
 
   const templateResults = [];
@@ -163,6 +190,7 @@ export async function handleMetaWhatsappWebhookBody(
     ok: true,
     processed: results.length,
     templateUpdates: templateResults.length,
+    statusUpdates: statusResults.length,
     results,
   };
 }

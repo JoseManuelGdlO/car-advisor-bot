@@ -36,6 +36,7 @@ const originalLeadCreate = ClientLead.create;
 const originalVehicleFindOne = Vehicle.findOne;
 const originalVehicleFindAll = Vehicle.findAll;
 const originalConversationFindOrCreate = Conversation.findOrCreate;
+const originalConversationUpdate = Conversation.update;
 const originalMessageCreate = Message.create;
 const originalUserFindByPk = User.findByPk;
 
@@ -54,6 +55,7 @@ const alwaysOnSettings = {
 };
 
 const credentials = { phoneNumberId: "PNID", accessToken: "tok" };
+let createdMessages = [];
 
 const baseEvent = {
   ownerUserId: "owner-1",
@@ -73,6 +75,8 @@ const baseEvent = {
 };
 
 const stubPipelineDb = () => {
+  createdMessages = [];
+  Conversation.update = async () => [1];
   ChannelEventReceipt.create = async (data) => ({
     id: "receipt-1",
     ...data,
@@ -107,7 +111,15 @@ const stubPipelineDb = () => {
     update: async (patch) => Object.assign(conv, patch),
   };
   Conversation.findOrCreate = async () => [conv, true];
-  Message.create = async (data) => ({ id: "msg-1", ...data });
+  Message.create = async (data) => {
+    const row = {
+      id: `msg-${createdMessages.length + 1}`,
+      ...data,
+      update: async (patch) => Object.assign(row, patch),
+    };
+    createdMessages.push(row);
+    return row;
+  };
   User.findByPk = async () => null;
 };
 
@@ -136,6 +148,7 @@ test.afterEach(() => {
   Vehicle.findOne = originalVehicleFindOne;
   Vehicle.findAll = originalVehicleFindAll;
   Conversation.findOrCreate = originalConversationFindOrCreate;
+  Conversation.update = originalConversationUpdate;
   Message.create = originalMessageCreate;
   User.findByPk = originalUserFindByPk;
   _resetMessageDebounceBufferForTests();
@@ -176,6 +189,9 @@ test("texto inbound dispara sendWhatsappText (Graph POST /messages)", async () =
   assert.equal(graphBodies[2].to, "525512345678");
   assert.equal(graphBodies[2].type, "text");
   assert.equal(graphBodies[2].text.body, "Hola bot");
+  const outbound = createdMessages.filter((row) => row.from === "assistant");
+  assert.equal(outbound.at(-1)?.providerMessageId, "wamid.out");
+  assert.equal(outbound.at(-1)?.deliveryStatus, "sent");
 });
 
 test("media no soportada responde el texto fijo y no llama al bot", async () => {

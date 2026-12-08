@@ -56,9 +56,18 @@ test.afterEach(() => {
   global.fetch = originalFetch;
 });
 
+let lastCreated = null;
+let lastConversationPatch = null;
+
 const stubPersist = () => {
-  Message.create = async (data) => ({ id: "msg-1", text: data.text, from: data.from });
-  Conversation.update = async () => [1];
+  Message.create = async (data) => {
+    lastCreated = { id: "msg-1", ...data };
+    return lastCreated;
+  };
+  Conversation.update = async (patch) => {
+    lastConversationPatch = patch;
+    return [1];
+  };
 };
 
 const stubOwnedWhatsapp = ({ integrationId, externalUserId = "5215512345678" }) => {
@@ -114,6 +123,9 @@ test("sendConversationTextMessage usa Graph cuando provider es meta", async () =
   assert.equal(calledBody.type, "text");
   assert.equal(calledBody.text.body, "Hola desde el asesor");
   assert.equal(msg.text, "Hola desde el asesor");
+  assert.equal(msg.providerMessageId, "wamid.1");
+  assert.equal(msg.deliveryStatus, "sent");
+  assert.equal(lastConversationPatch.lastDeliveryStatus, "sent");
 });
 
 test("sendConversationTextMessage usa WhatsApp Connect cuando provider no es meta", async () => {
@@ -148,6 +160,8 @@ test("sendConversationTextMessage usa WhatsApp Connect cuando provider no es met
   });
 
   assert.equal(graphCalls, 0);
+  assert.equal(lastCreated.deliveryStatus, null);
+  assert.equal(lastCreated.providerMessageId, null);
   assert.deepEqual(wcPayload, {
     deviceId: "dev-1",
     to: "5215512345678",
