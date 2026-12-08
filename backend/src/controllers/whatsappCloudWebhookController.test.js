@@ -339,15 +339,21 @@ test("POST de statuses aplica el acuse aunque no haya mensaje entrante", async (
       },
     ],
   };
+  let ingestCalls = 0;
   const result = await handleMetaWhatsappWebhookBody(body, {
     applyWhatsappDeliveryStatus: async (delivery) => {
       applied.push(delivery);
       return { ok: true, updated: true };
     },
+    ingestWhatsappCloudEvent: async () => {
+      ingestCalls += 1;
+      return { ok: true };
+    },
   });
   assert.equal(result.ok, true);
   assert.equal(result.statusUpdates, 1);
   assert.equal(result.processed, 0);
+  assert.equal(ingestCalls, 0);
   assert.deepEqual(applied, [
     {
       providerMessageId: "wamid.out",

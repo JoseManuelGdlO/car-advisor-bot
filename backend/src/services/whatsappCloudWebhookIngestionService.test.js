@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { sequelize } from "../config/database.js";
 import { env } from "../config/env.js";
 import {
   BlackListEntry,
   BotSetting,
   ChannelConversationContext,
+  ChannelCredential,
   ChannelEventReceipt,
   ChannelIntegration,
   ClientLead,
@@ -15,6 +17,8 @@ import {
   User,
   Vehicle,
 } from "../models/index.js";
+import { ApiError } from "../utils/errors.js";
+import { encryptCredentialsPayload } from "../utils/credentialsCrypto.js";
 import { _resetMessageDebounceBufferForTests } from "./messageDebounceBuffer.js";
 import {
   ingestWhatsappCloudEvent,
@@ -86,12 +90,16 @@ const originalContextUpsert = ChannelConversationContext.upsert;
 const originalBlacklistFindOne = BlackListEntry.findOne;
 const originalBotSettingFindOrCreate = BotSetting.findOrCreate;
 const originalIntegrationFindOne = ChannelIntegration.findOne;
+const originalIntegrationFindByPk = ChannelIntegration.findByPk;
+const originalCredentialFindOne = ChannelCredential.findOne;
 const originalLeadFindOne = ClientLead.findOne;
 const originalLeadCreate = ClientLead.create;
 const originalVehicleFindOne = Vehicle.findOne;
 const originalVehicleFindAll = Vehicle.findAll;
 const originalConversationFindOrCreate = Conversation.findOrCreate;
+const originalConversationFindOne = Conversation.findOne;
 const originalConversationUpdate = Conversation.update;
+const originalTransaction = sequelize.transaction.bind(sequelize);
 const originalMessageCreate = Message.create;
 const originalUserFindByPk = User.findByPk;
 
@@ -176,6 +184,8 @@ const stubPipelineDb = () => {
     return row;
   };
   User.findByPk = async () => null;
+  sequelize.transaction = async (work) => work({ LOCK: { UPDATE: "UPDATE" } });
+  Conversation.findOne = async () => null;
 };
 
 test.beforeEach(() => {
@@ -200,12 +210,16 @@ test.afterEach(() => {
   BlackListEntry.findOne = originalBlacklistFindOne;
   BotSetting.findOrCreate = originalBotSettingFindOrCreate;
   ChannelIntegration.findOne = originalIntegrationFindOne;
+  ChannelIntegration.findByPk = originalIntegrationFindByPk;
+  ChannelCredential.findOne = originalCredentialFindOne;
   ClientLead.findOne = originalLeadFindOne;
   ClientLead.create = originalLeadCreate;
   Vehicle.findOne = originalVehicleFindOne;
   Vehicle.findAll = originalVehicleFindAll;
   Conversation.findOrCreate = originalConversationFindOrCreate;
+  Conversation.findOne = originalConversationFindOne;
   Conversation.update = originalConversationUpdate;
+  sequelize.transaction = originalTransaction;
   Message.create = originalMessageCreate;
   User.findByPk = originalUserFindByPk;
   _resetMessageDebounceBufferForTests();
@@ -530,4 +544,244 @@ test("evento no inbound no envía a Graph", async () => {
 
   assert.deepEqual(result, { ok: true, ignored: true });
   assert.equal(fetchCalled, false);
+});
+
+test("sin espera no reenvía un texto de asesor", async () => {
+  const graphBodies = [];
+  global.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.includes("/chat")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ reply: "Hola bot" }) };
+    }
+    if (u.includes("graph.facebook.com")) {
+      graphBodies.push(JSON.parse(String(options?.body || "{}")));
+      return { ok: true, status: 200, text: async () => JSON.stringify({ messages: [{ id: "wamid.out" }] }) };
+    }
+    throw new Error(`unexpected fetch ${u}`);
+  };
+
+  await ingestWhatsappCloudEvent({
+    normalizedEvent: { ...baseEvent, eventId: "wamid.nohold", messageId: "wamid.nohold" },
+    credentials,
+  });
+
+  assert.equal(graphBodies.some((body) => body?.text?.body === "texto pendiente"), false);
+  assert.equal(graphBodies.at(-1)?.text?.body, "Hola bot");
+});
+
+test("mensaje del cliente reenvía el texto pendiente del asesor", async () => {
+  const hold = {
+    id: "conv-1",
+    ownerUserId: "owner-1",
+    channel: "whatsapp",
+    awaitingClientReply: true,
+    pendingOutboundText: "Quiero el Swift",
+    pendingOutboundFrom: "seller",
+    isHumanControlled: true,
+    client: { phone: "5215512345678" },
+    update: async (patch) => {
+      Object.assign(hold, patch);
+      return hold;
+    },
+  };
+  Conversation.findOne = async () => hold;
+  Conversation.findOrCreate = async () => [
+    {
+      id: "conv-1",
+      isHumanControlled: true,
+      lastMessage: "",
+      lastTime: null,
+      update: async (patch) => Object.assign(hold, patch),
+    },
+    false,
+  ];
+  ChannelConversationContext.findOne = async ({ where } = {}) => {
+    if (where?.conversationId) {
+      return { channelIntegrationId: "int-meta", externalUserId: "5215512345678" };
+    }
+    return null;
+  };
+  const metaRow = {
+    id: "int-meta",
+    provider: "meta",
+    channel: "whatsapp",
+    status: "active",
+    ownerUserId: "owner-1",
+    phoneNumberId: "PNID",
+  };
+  ChannelIntegration.findByPk = async () => metaRow;
+  ChannelIntegration.findOne = async () => metaRow;
+  ChannelCredential.findOne = async () => ({
+    cipherText: encryptCredentialsPayload({ accessToken: "tok", phoneNumberId: "PNID" }),
+  });
+  const clears = [];
+  Conversation.update = async (patch, options) => {
+    clears.push({ patch, where: options?.where });
+    if (patch.awaitingClientReply === false) Object.assign(hold, patch);
+    return [1];
+  };
+  const graphBodies = [];
+  global.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.includes("/chat")) throw new Error("el bot no debe contestar");
+    graphBodies.push(JSON.parse(String(options?.body || "{}")));
+    return { ok: true, status: 200, text: async () => JSON.stringify({ messages: [{ id: "wamid.seller" }] }) };
+  };
+
+  const result = await ingestWhatsappCloudEvent({
+    normalizedEvent: { ...baseEvent, eventId: "wamid.hold", messageId: "wamid.hold" },
+    credentials,
+  });
+
+  assert.equal(result.suppressed, true);
+  assert.equal(graphBodies.length, 1);
+  assert.equal(graphBodies[0].type, "text");
+  assert.equal(graphBodies[0].text.body, "Quiero el Swift");
+  const seller = createdMessages.find((row) => row.from === "seller");
+  assert.equal(seller?.text, "Quiero el Swift");
+  assert.equal(seller?.providerMessageId, "wamid.seller");
+  assert.equal(seller?.deliveryStatus, "sent");
+  assert.equal(hold.awaitingClientReply, false);
+  assert.equal(hold.pendingOutboundText, null);
+  assert.ok(clears.some((item) => item.where?.pendingOutboundText === "Quiero el Swift"));
+});
+
+test("si el reenvío falla, la espera sigue y el mensaje del cliente queda", async () => {
+  const hold = {
+    id: "conv-1",
+    awaitingClientReply: true,
+    pendingOutboundText: "Quiero el Swift",
+    pendingOutboundFrom: "seller",
+    channel: "whatsapp",
+    client: { phone: "5215512345678" },
+    update: async (patch) => {
+      Object.assign(hold, patch);
+      return hold;
+    },
+  };
+  Conversation.findOne = async () => hold;
+  Conversation.findOrCreate = async () => [
+    {
+      id: "conv-1",
+      isHumanControlled: true,
+      update: async () => hold,
+    },
+    false,
+  ];
+  ChannelConversationContext.findOne = async ({ where } = {}) =>
+    where?.conversationId ? { channelIntegrationId: "int-meta", externalUserId: "5215512345678" } : null;
+  const metaRow = { id: "int-meta", provider: "meta", channel: "whatsapp", status: "active", phoneNumberId: "PNID" };
+  ChannelIntegration.findByPk = async () => metaRow;
+  ChannelIntegration.findOne = async () => metaRow;
+  ChannelCredential.findOne = async () => ({
+    cipherText: encryptCredentialsPayload({ accessToken: "tok", phoneNumberId: "PNID" }),
+  });
+  let errorPatch;
+  Conversation.update = async (patch, options) => {
+    if (patch.pendingOutboundError) errorPatch = patch;
+    return [1];
+  };
+  global.fetch = async () => ({
+    ok: false,
+    status: 400,
+    text: async () => JSON.stringify({ error: { message: "fallo", code: 131000 } }),
+  });
+
+  const result = await ingestWhatsappCloudEvent({
+    normalizedEvent: { ...baseEvent, eventId: "wamid.failflush", messageId: "wamid.failflush" },
+    credentials,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.suppressed, true);
+  assert.equal(createdMessages.some((row) => row.from === "client"), true);
+  assert.equal(createdMessages.some((row) => row.from === "seller"), false);
+  assert.equal(hold.awaitingClientReply, true);
+  assert.equal(hold.pendingOutboundText, "Quiero el Swift");
+  assert.match(errorPatch.pendingOutboundError, /WhatsApp no pudo enviar/);
+});
+
+test("cancelar a la vez que el reenvío no revive la espera", async () => {
+  const hold = {
+    id: "conv-1",
+    awaitingClientReply: true,
+    pendingOutboundText: "Quiero el Swift",
+    pendingOutboundFrom: "seller",
+    channel: "whatsapp",
+    client: { phone: "5215512345678" },
+    update: async (patch) => {
+      Object.assign(hold, patch);
+      return hold;
+    },
+  };
+  Conversation.findOne = async () => hold;
+  Conversation.findOrCreate = async () => [
+    { id: "conv-1", isHumanControlled: true, update: async () => hold },
+    false,
+  ];
+  ChannelConversationContext.findOne = async ({ where } = {}) =>
+    where?.conversationId ? { channelIntegrationId: "int-meta", externalUserId: "5215512345678" } : null;
+  const metaRow = { id: "int-meta", provider: "meta", channel: "whatsapp", status: "active", phoneNumberId: "PNID" };
+  ChannelIntegration.findByPk = async () => metaRow;
+  ChannelIntegration.findOne = async () => metaRow;
+  ChannelCredential.findOne = async () => ({
+    cipherText: encryptCredentialsPayload({ accessToken: "tok", phoneNumberId: "PNID" }),
+  });
+  Conversation.update = async (patch) => {
+    if (patch.awaitingClientReply === true) Object.assign(hold, patch);
+    return [0];
+  };
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ messages: [{ id: "wamid.seller" }] }),
+  });
+
+  await ingestWhatsappCloudEvent({
+    normalizedEvent: { ...baseEvent, eventId: "wamid.race", messageId: "wamid.race" },
+    credentials,
+  });
+
+  assert.equal(hold.awaitingClientReply, true);
+  assert.equal(createdMessages.some((row) => row.from === "seller" && row.text === "Quiero el Swift"), true);
+});
+
+test("webhook duplicado no reenvía el texto pendiente", async () => {
+  let lookups = 0;
+  Conversation.findOne = async () => {
+    lookups += 1;
+    return { awaitingClientReply: true, pendingOutboundText: "Quiero el Swift" };
+  };
+  ChannelEventReceipt.create = async () => {
+    const error = new Error("dup");
+    error.name = "SequelizeUniqueConstraintError";
+    throw error;
+  };
+
+  await assert.rejects(
+    () =>
+      ingestWhatsappCloudEvent({
+        normalizedEvent: { ...baseEvent, eventId: "wamid.dup" },
+        credentials,
+      }),
+    (error) => error instanceof ApiError && error.status === 409,
+  );
+  assert.equal(lookups, 0);
+});
+
+test("teléfono en lista negra no reenvía el texto pendiente", async () => {
+  let lookups = 0;
+  Conversation.findOne = async () => {
+    lookups += 1;
+    return { awaitingClientReply: true, pendingOutboundText: "Quiero el Swift" };
+  };
+  BlackListEntry.findOne = async () => ({ id: "blocked-1" });
+
+  const result = await ingestWhatsappCloudEvent({
+    normalizedEvent: { ...baseEvent, eventId: "wamid.block" },
+    credentials,
+  });
+
+  assert.equal(result.blocked, true);
+  assert.equal(lookups, 0);
 });

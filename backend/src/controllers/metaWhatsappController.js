@@ -68,6 +68,7 @@ export const postMetaEmbeddedSignup = async (req, res, next) => {
     return res.status(201).json({
       ...dto,
       followupTemplateError: result.followupTemplateError || null,
+      reopenTemplateError: result.reopenTemplateError || null,
     });
   } catch (err) {
     return next(err);

@@ -71,13 +71,16 @@ export default function Integraciones() {
     await queryClient.invalidateQueries({ queryKey: ["whatsapp-meta-status"] });
   };
 
-  const notifyWhatsappConnected = (message?: string | null, followupTemplateError?: string | null) => {
-    if (followupTemplateError) {
-      toast.warning(message || followupTemplateError);
+  const notifyWhatsappConnected = (message?: string | null, templateWarning?: string | null) => {
+    if (templateWarning) {
+      toast.warning(message || templateWarning);
       return;
     }
     toast.success(message || "WhatsApp conectado.");
   };
+
+  const templateWarningOf = (followup?: string | null, reopen?: string | null) =>
+    [followup, reopen].map((item) => String(item || "").trim()).filter(Boolean).join(" ");
 
   const disconnectMutation = useMutation({
     mutationFn: () => integrationsApi.disconnectMetaWhatsapp(token!),
@@ -111,7 +114,7 @@ export default function Integraciones() {
       });
       if (status.status === "completed") {
         await refreshWhatsApp();
-        notifyWhatsappConnected(status.message, status.followupTemplateError);
+        notifyWhatsappConnected(status.message, templateWarningOf(status.followupTemplateError, status.reopenTemplateError));
         return;
       }
       if (status.status === "cancelled") {
@@ -153,11 +156,13 @@ export default function Integraciones() {
         event: session?.event ?? null,
       });
       await refreshWhatsApp();
-      notifyWhatsappConnected(
-        connectedIntegration.followupTemplateError
-          ? `WhatsApp conectado. ${connectedIntegration.followupTemplateError}`
-          : "WhatsApp conectado.",
+      const templateWarning = templateWarningOf(
         connectedIntegration.followupTemplateError,
+        connectedIntegration.reopenTemplateError,
+      );
+      notifyWhatsappConnected(
+        templateWarning ? `WhatsApp conectado. ${templateWarning}` : "WhatsApp conectado.",
+        templateWarning,
       );
     } catch (error) {
       toast.error(normalizeApiError(error, "No se pudo conectar WhatsApp.").formError);

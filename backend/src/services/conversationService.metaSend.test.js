@@ -211,3 +211,36 @@ test("sendConversationAttachmentMessage usa Graph image cuando provider es meta"
   });
   assert.equal(lastCreated.text, "[Imagen] https://example.com/car.png\nImagen del vehiculo");
 });
+
+test("sendConversationTextMessage con recordCloudFailure false no persiste el fallo", async () => {
+  stubOwnedWhatsapp({ integrationId: metaIntegration.id });
+  let creates = 0;
+  Message.create = async () => {
+    creates += 1;
+    throw new Error("no debe persistir");
+  };
+  ChannelIntegration.findByPk = async () => metaIntegration;
+  ChannelIntegration.findOne = async () => metaIntegration;
+  ChannelCredential.findOne = async () => ({
+    cipherText: encryptCredentialsPayload({
+      accessToken: "tok",
+      phoneNumberId: "PNID",
+    }),
+  });
+  global.fetch = async () => ({
+    ok: false,
+    status: 400,
+    text: async () => JSON.stringify({ error: { message: "re-engagement", code: 131047 } }),
+  });
+
+  await assert.rejects(
+    () =>
+      sendConversationTextMessage({
+        ownerUserId: "owner-1",
+        conversationId: "conv-1",
+        text: "Texto que no debe quedar failed",
+        recordCloudFailure: false,
+      }),
+    (error) => error instanceof Error && creates === 0,
+  );
+});

@@ -60,5 +60,31 @@ export default function ConversationModel(sequelize) {
       allowNull: true,
       field: "last_reminder_at",
     },
+    awaitingClientReply: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      field: "awaiting_client_reply",
+    },
+    pendingOutboundText: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+      field: "pending_outbound_text",
+    },
+    pendingOutboundFrom: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+      field: "pending_outbound_from",
+    },
+    pendingOutboundByUserId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      field: "pending_outbound_by_user_id",
+    },
+    pendingOutboundError: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+      field: "pending_outbound_error",
+    },
   });
 }

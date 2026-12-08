@@ -23,6 +23,7 @@ import {
   unsubscribeWabaApp,
 } from "./metaGraphClient.js";
 import { ensureFollowupDefaultTemplate } from "./whatsappFollowupTemplateService.js";
+import { ensureReopenDefaultTemplate } from "./whatsappReopenTemplateService.js";
 
 const quietTest = process.env.NODE_ENV === "test" || Boolean(process.env.NODE_TEST_CONTEXT);
 
@@ -257,6 +258,7 @@ export async function completeEmbeddedSignup({
   businessId,
   event,
   ensureFollowupDefault = ensureFollowupDefaultTemplate,
+  ensureReopenDefault = ensureReopenDefaultTemplate,
 } = {}) {
   const config = publicMetaSignupConfig();
   if (!config.configured) {
@@ -427,8 +429,24 @@ export async function completeEmbeddedSignup({
       wabaId: resolvedWabaId,
       message: error.message,
     });
+  }
+
+  let reopenTemplateError = null;
+  try {
+    await ensureReopenDefault({ ownerUserId, wabaId: resolvedWabaId, accessToken });
+  } catch (error) {
+    reopenTemplateError = reopenTemplateFailureMessage(error);
+    logWarn("embedded signup: no se pudo crear la plantilla de reapertura", {
+      ownerUserId,
+      wabaId: resolvedWabaId,
+      message: error.message,
+    });
+  }
+
+  const templateWarning = [followupTemplateError, reopenTemplateError].filter(Boolean).join(" ");
+  if (templateWarning) {
     try {
-      await integration.update({ lastError: followupTemplateError });
+      await integration.update({ lastError: templateWarning });
     } catch (updateError) {
       logWarn("embedded signup: no se pudo guardar el aviso de plantilla", {
         message: updateError.message,
@@ -442,18 +460,34 @@ export async function completeEmbeddedSignup({
     coexistenceEnabled,
     provider: META_WHATSAPP_PROVIDER,
     followupTemplateError,
+    reopenTemplateError,
   };
 }
 
-function followupTemplateFailureMessage(error) {
+function templateFailureMessage(error, base, marker) {
   const detail = String(error?.message || "")
     .replace(/EAA[A-Za-z0-9]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  const base = "No se pudo dejar lista la plantilla de seguimiento.";
   if (!detail) return base;
-  if (detail.includes("plantilla de seguimiento")) return detail.slice(0, 300);
+  if (detail.includes(marker)) return detail.slice(0, 300);
   return `${base} ${detail}`.slice(0, 300);
+}
+
+function followupTemplateFailureMessage(error) {
+  return templateFailureMessage(
+    error,
+    "No se pudo dejar lista la plantilla de seguimiento.",
+    "plantilla de seguimiento",
+  );
+}
+
+function reopenTemplateFailureMessage(error) {
+  return templateFailureMessage(
+    error,
+    "No se pudo dejar lista la plantilla de reapertura.",
+    "plantilla de reapertura",
+  );
 }
 
 export async function disconnectMetaWhatsapp({ ownerUserId }) {

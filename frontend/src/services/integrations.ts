@@ -17,6 +17,7 @@ export type IntegrationDto = {
   displayPhoneNumber?: string | null;
   coexistenceEnabled?: boolean;
   followupTemplateError?: string | null;
+  reopenTemplateError?: string | null;
 };
 
 export type MetaSignupConfigDto = {
@@ -38,6 +39,7 @@ export type MetaSignupTicketStatusDto = {
   status: "pending" | "completed" | "failed" | "cancelled";
   message: string;
   followupTemplateError?: string | null;
+  reopenTemplateError?: string | null;
 };
 
 export type WhatsAppMetaStatusDto = {

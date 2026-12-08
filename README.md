@@ -208,6 +208,14 @@ Notas de seguridad:
 - El backend usa Sequelize con `sequelize.sync()` al iniciar para alinear tablas en entornos de desarrollo.
 - El bot conserva fallback a MySQL local aunque ahora puede reportar eventos al backend Node.
 
+### Plantilla de reapertura (WhatsApp Cloud API)
+
+Las conexiones nuevas la crean al terminar Embedded Signup. Para los WABA que ya estaban activos, ejecútalo una vez después de migrar. El script llama a `ensureReopenDefaultTemplate` (no inserta el nombre a ciegas). Una segunda ejecución reutiliza la plantilla `cab_re_` y no crea otra.
+
+```bash
+cd backend && npm run db:migrate && node src/scripts/ensureReopenTemplates.js
+```
+
 ## Despliegue backend en Easy Panel (Docker Compose)
 
 Este repositorio incluye un `docker-compose.yml` para levantar solo el backend:

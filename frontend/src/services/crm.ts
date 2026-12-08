@@ -45,7 +45,9 @@ export const crmApi = {
   getConversationMessages: (token: string, id: string) =>
     apiRequest<ConversationMessageDto[]>(`/conversations/${id}/messages`, "GET", undefined, token),
   sendConversationMessage: (token: string, id: string, payload: { text: string }) =>
-    apiRequest(`/conversations/${id}/messages`, "POST", payload, token),
+    apiRequest<{ outcome?: string; text?: string }>(`/conversations/${id}/messages`, "POST", payload, token),
+  cancelAwaitingClientReply: (token: string, id: string) =>
+    apiRequest<ConversationDto>(`/conversations/${id}/cancel-awaiting-reply`, "POST", {}, token),
   sendConversationAttachment: (token: string, id: string, file: File, caption?: string) => {
     const formData = new FormData();
     formData.append("attachment", file);

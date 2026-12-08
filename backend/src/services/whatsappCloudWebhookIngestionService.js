@@ -17,6 +17,7 @@ import {
 } from "./metaWhatsappClient.js";
 import { markCloudDeliveryFailed, stampCloudDelivery } from "./whatsappDeliveryService.js";
 import { storeInboundWhatsappImage } from "./whatsappInboundImageStore.js";
+import { flushAwaitingAdvisorText as defaultFlushAwaitingAdvisorText } from "./conversationReopenService.js";
 
 /** CRM: resumen cuando el usuario envía solo media/adjuntos (sin invocar el bot). */
 export const UNSUPPORTED_INBOUND_CRM_CLIENT_MESSAGE =
@@ -131,7 +132,11 @@ const sendAndStamp = async ({ messageRow, logMeta, sendArgs }) => {
 export const shouldIgnoreBlacklistedWhatsappEvent = ({ ownerUserId, displayPhone }) =>
   isPhoneBlacklisted({ ownerUserId, displayPhone });
 
-export const ingestWhatsappCloudEvent = async ({ normalizedEvent, credentials }) => {
+export const ingestWhatsappCloudEvent = async ({
+  normalizedEvent,
+  credentials,
+  flushAwaitingAdvisorText: flushHeld = defaultFlushAwaitingAdvisorText,
+}) => {
   let receipt;
   try {
     receipt = await ChannelEventReceipt.create({
@@ -225,6 +230,18 @@ export const ingestWhatsappCloudEvent = async ({ normalizedEvent, credentials })
       conversationId: conversationResult.conversationId,
       shouldAutoReply: conversationResult.shouldAutoReply,
     });
+
+    try {
+      await flushHeld({
+        conversationId: conversationResult.conversationId,
+        ownerUserId: normalizedEvent.ownerUserId,
+      });
+    } catch (error) {
+      logWaCloud("reopen flush isolated", {
+        conversationId: conversationResult.conversationId,
+        message: error?.message || String(error),
+      });
+    }
 
     if (!conversationResult.shouldAutoReply) {
       await markReceipt(receipt, "processed");

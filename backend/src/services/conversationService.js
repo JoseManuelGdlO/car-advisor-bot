@@ -403,7 +403,7 @@ const getConversationContext = async ({ ownerUserId, conversationId }) => {
   });
 };
 
-const ALLOWED_OUTBOUND_FROM = new Set(["seller", "assistant", "bot"]);
+const ALLOWED_OUTBOUND_FROM = new Set(["seller", "assistant", "bot", "system"]);
 
 const persistOutboundMessage = async ({
   ownerUserId,
@@ -473,6 +473,7 @@ export const sendConversationTextMessage = async ({
   conversationId,
   text,
   senderRole = "seller",
+  recordCloudFailure = true,
 }) => {
   const normalizedText = String(text || "").trim();
   if (!normalizedText) throw new ApiError(400, "text is required");
@@ -538,7 +539,10 @@ export const sendConversationTextMessage = async ({
     phone: recipient,
     from: senderRole,
   };
-  if (cloudDelivery?.error) return persistCloudFailure(cloudDelivery.error, persisted);
+  if (cloudDelivery?.error) {
+    if (!recordCloudFailure) throw cloudDelivery.error;
+    return persistCloudFailure(cloudDelivery.error, persisted);
+  }
   return persistOutboundMessage({
     ...persisted,
     providerMessageId: cloudDelivery?.providerMessageId ?? null,
@@ -553,6 +557,7 @@ export const sendConversationTemplateMessage = async ({
   templateName,
   language,
   persistText,
+  from = "assistant",
 }) => {
   const conversation = await getOwnedConversation({ ownerUserId, conversationId });
   const context = await getConversationContext({ ownerUserId, conversationId });
@@ -591,7 +596,7 @@ export const sendConversationTemplateMessage = async ({
     channel,
     text: persistText,
     phone: recipient,
-    from: "assistant",
+    from,
   };
   if (cloudDelivery.error) return persistCloudFailure(cloudDelivery.error, persisted);
   return persistOutboundMessage({

@@ -139,6 +139,43 @@ test("completeMetaSignupTicket conserva la conexión y avisa si falló la planti
   assert.match(result.message, /plantilla de seguimiento/);
   assert.equal(row.status, "completed");
   assert.equal(row.errorMessage, result.followupTemplateError);
+  assert.equal(result.reopenTemplateError, null);
+});
+
+test("completeMetaSignupTicket junta el aviso de reapertura sin fallar el alta", async () => {
+  const row = {
+    id: "row-1",
+    userId: "owner-9",
+    status: "pending",
+    usedAt: null,
+    expiresAt: new Date(Date.now() + 60_000),
+    errorMessage: null,
+    update: async (patch) => {
+      Object.assign(row, patch);
+    },
+  };
+  MetaSignupTicket.findOne = async () => row;
+  MetaSignupTicket.update = async (patch) => {
+    Object.assign(row, patch);
+    return [1];
+  };
+
+  const result = await completeMetaSignupTicket(
+    { ticket: "ticket-plain", code: "AUTH_CODE", wabaId: "waba-1", event: "FINISH" },
+    {
+      completeEmbeddedSignup: async () => ({
+        followupTemplateError: "No se pudo dejar lista la plantilla de seguimiento.",
+        reopenTemplateError: "No se pudo dejar lista la plantilla de reapertura.",
+      }),
+    },
+  );
+
+  assert.equal(result.status, "completed");
+  assert.match(result.followupTemplateError, /seguimiento/);
+  assert.match(result.reopenTemplateError, /reapertura/);
+  assert.match(row.errorMessage, /seguimiento/);
+  assert.match(row.errorMessage, /reapertura/);
+  assert.ok(row.errorMessage.length <= 300);
 });
 
 test("el segundo complete no vuelve a canjear", async () => {
