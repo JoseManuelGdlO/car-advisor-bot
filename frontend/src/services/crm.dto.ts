@@ -84,6 +84,9 @@ export type BotSettingsDto = {
   reminderMessage: string | null;
   reminderHours: number | null;
   reminderOncePerConversation: boolean;
+  autoAssignOnMessage: boolean;
+  autoAssignAfterDelay: boolean;
+  autoAssignDelayMinutes: number;
   calendarSchedulingUrl: string;
 };
 

@@ -57,3 +57,21 @@ export const maybeAutoAssignLead = async (lead, { ownerUserId, now } = {}) => {
   if (typeof lead.changed === "function") lead.changed("assignedSellerUserId", false);
   return lead;
 };
+
+/**
+ * Asigna el lead al entrar un mensaje del cliente. No cambia el control del bot.
+ */
+export const maybeAssignOnInboundMessage = async ({
+  isInboundClientMessage,
+  settings,
+  lead,
+  ownerUserId,
+  assignLead = maybeAutoAssignLead,
+}) => {
+  const shouldAssign = Boolean(
+    isInboundClientMessage && settings?.autoAssignOnMessage && lead && !lead.assignedSellerUserId,
+  );
+  if (!shouldAssign) return { assigned: false, humanControlled: false };
+  await assignLead(lead, { ownerUserId });
+  return { assigned: true, humanControlled: false };
+};

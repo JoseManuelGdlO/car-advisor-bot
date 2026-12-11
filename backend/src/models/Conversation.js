@@ -60,6 +60,11 @@ export default function ConversationModel(sequelize) {
       allowNull: true,
       field: "last_reminder_at",
     },
+    firstClientMessageAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      field: "first_client_message_at",
+    },
     awaitingClientReply: {
       type: DataTypes.BOOLEAN,
       allowNull: false,

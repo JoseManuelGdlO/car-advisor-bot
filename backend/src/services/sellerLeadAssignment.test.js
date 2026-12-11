@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ClientLead } from "../models/index.js";
-import { maybeAutoAssignLead, pickSellerForAutoAssign, sellerLeadAssignmentDeps } from "./sellerLeadAssignment.js";
+import {
+  maybeAssignOnInboundMessage,
+  maybeAutoAssignLead,
+  pickSellerForAutoAssign,
+  sellerLeadAssignmentDeps,
+} from "./sellerLeadAssignment.js";
 
 const TZ = "America/Mexico_City";
 /** Lunes 2026-04-20 15:00 UTC = 09:00 en Ciudad de México. */
@@ -73,6 +78,38 @@ test("pickSellerForAutoAssign: vendedor inactivo queda fuera", () => {
 test("pickSellerForAutoAssign: horario vacío nunca está disponible", () => {
   const a = seller({ weeklySchedule: emptySchedule() });
   assert.equal(pickSellerForAutoAssign([a], { now: mondayMorning, timezone: TZ }), null);
+});
+
+test("maybeAssignOnInboundMessage asigna en el modo inmediato y no cede el control", async () => {
+  const calls = [];
+  const lead = { id: "lead-1", assignedSellerUserId: null };
+  const result = await maybeAssignOnInboundMessage({
+    isInboundClientMessage: true,
+    settings: { autoAssignOnMessage: true },
+    lead,
+    ownerUserId: "owner",
+    assignLead: async (received, options) => {
+      calls.push({ id: received.id, ownerUserId: options.ownerUserId });
+      return received;
+    },
+  });
+  assert.deepEqual(calls, [{ id: "lead-1", ownerUserId: "owner" }]);
+  assert.equal(result.assigned, true);
+  assert.equal(result.humanControlled, false);
+});
+
+test("maybeAssignOnInboundMessage no asigna si el modo está apagado", async () => {
+  const result = await maybeAssignOnInboundMessage({
+    isInboundClientMessage: true,
+    settings: { autoAssignOnMessage: false },
+    lead: { id: "lead-1", assignedSellerUserId: null },
+    ownerUserId: "owner",
+    assignLead: async () => {
+      throw new Error("no debe asignar");
+    },
+  });
+  assert.equal(result.assigned, false);
+  assert.equal(result.humanControlled, false);
 });
 
 test("maybeAutoAssignLead: no pisa un lead que ya tiene vendedor", async () => {

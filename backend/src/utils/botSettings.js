@@ -6,6 +6,8 @@ export const BOT_EMOJI_STYLES = ["nunca", "pocos", "frecuentes"];
 export const BOT_SALES_PROACTIVITY = ["bajo", "medio", "alto"];
 export const BOT_MESSAGE_MAX_LENGTH = 2000;
 export const BOT_NAME_MAX_LENGTH = 40;
+export const AUTO_ASSIGN_DELAY_MINUTES_DEFAULT = 5;
+export const AUTO_ASSIGN_DELAY_MINUTES_MAX = 1440;
 
 const DAY_INDEX_BY_NAME = {
   monday: 1,
@@ -216,6 +218,55 @@ export const normalizeBotSettingsPayload = (payload) => {
     }
     next.reminderOncePerConversation = payload.reminderOncePerConversation;
   }
+  if (payload.autoAssignOnMessage !== undefined) {
+    if (typeof payload.autoAssignOnMessage !== "boolean") {
+      throw new ApiError(400, "autoAssignOnMessage must be boolean");
+    }
+    next.autoAssignOnMessage = payload.autoAssignOnMessage;
+  }
+  if (payload.autoAssignAfterDelay !== undefined) {
+    if (typeof payload.autoAssignAfterDelay !== "boolean") {
+      throw new ApiError(400, "autoAssignAfterDelay must be boolean");
+    }
+    next.autoAssignAfterDelay = payload.autoAssignAfterDelay;
+  }
+  if (payload.autoAssignDelayMinutes !== undefined) {
+    const minutes = Number(payload.autoAssignDelayMinutes);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > AUTO_ASSIGN_DELAY_MINUTES_MAX) {
+      throw new ApiError(400, `autoAssignDelayMinutes must be an integer between 1 and ${AUTO_ASSIGN_DELAY_MINUTES_MAX}`);
+    }
+    next.autoAssignDelayMinutes = minutes;
+  }
+  if (next.autoAssignOnMessage === true && next.autoAssignAfterDelay === true) {
+    throw new ApiError(400, "autoAssignOnMessage and autoAssignAfterDelay cannot both be true");
+  }
+  if (next.autoAssignAfterDelay === true && next.autoAssignDelayMinutes === undefined) {
+    next.autoAssignDelayMinutes = AUTO_ASSIGN_DELAY_MINUTES_DEFAULT;
+  }
+  return next;
+};
+
+const validDelayMinutes = (value) => {
+  const minutes = Number(value);
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= AUTO_ASSIGN_DELAY_MINUTES_MAX ? minutes : null;
+};
+
+/** Rechaza el resultado de un PATCH parcial si dejaría los dos modos activos. */
+export const applyAutoAssignPatch = (current, updates) => {
+  const next = { ...updates };
+  const touchesAutoAssign =
+    next.autoAssignOnMessage !== undefined ||
+    next.autoAssignAfterDelay !== undefined ||
+    next.autoAssignDelayMinutes !== undefined;
+  if (!touchesAutoAssign) return next;
+  const onMessage = next.autoAssignOnMessage !== undefined ? next.autoAssignOnMessage : Boolean(current?.autoAssignOnMessage);
+  const afterDelay = next.autoAssignAfterDelay !== undefined ? next.autoAssignAfterDelay : Boolean(current?.autoAssignAfterDelay);
+  if (onMessage && afterDelay) {
+    throw new ApiError(400, "autoAssignOnMessage and autoAssignAfterDelay cannot both be true");
+  }
+  if (afterDelay && next.autoAssignDelayMinutes === undefined && validDelayMinutes(current?.autoAssignDelayMinutes) === null) {
+    next.autoAssignDelayMinutes = AUTO_ASSIGN_DELAY_MINUTES_DEFAULT;
+  }
   return next;
 };
 
@@ -248,6 +299,9 @@ export const toBotSettingsDto = (row) => ({
     return Number.isInteger(hours) && hours >= 1 && hours <= 720 ? hours : null;
   })(),
   reminderOncePerConversation: Boolean(row?.reminderOncePerConversation ?? false),
+  autoAssignOnMessage: Boolean(row?.autoAssignOnMessage ?? false),
+  autoAssignAfterDelay: Boolean(row?.autoAssignAfterDelay ?? false),
+  autoAssignDelayMinutes: validDelayMinutes(row?.autoAssignDelayMinutes) ?? AUTO_ASSIGN_DELAY_MINUTES_DEFAULT,
 });
 
 const getNowParts = (timezone, date = new Date()) => {

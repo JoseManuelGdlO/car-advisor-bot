@@ -20,11 +20,19 @@ import { sendWhatsappImage, sendWhatsappTemplate, sendWhatsappText } from "./met
 import { metaErrorCode, readGraphMessageId } from "./whatsappDeliveryService.js";
 import { setBotSessionDisabled } from "./botEngineClient.js";
 import { sendPushToLeadRecipients } from "./leadNotificationService.js";
+import { maybeAssignOnInboundMessage } from "./sellerLeadAssignment.js";
 import { runWithWcToken } from "./wcAuthCache.js";
 import { wcClient } from "./wcClient.js";
 import { isWhatsappChannelId, resolveDisplayPhone } from "../utils/whatsappIdentity.js";
 
 const GENERIC_LEAD_NAMES = new Set(["cliente", "client"]);
+
+/** Fija la hora del primer mensaje del cliente y no la vuelve a mover. */
+export const stampFirstClientMessageAt = (current, { isInboundClientMessage, now }) => {
+  if (!isInboundClientMessage) return current ?? null;
+  if (current) return current;
+  return now;
+};
 
 const hasUsableCustomerInfo = (c) => {
   if (c == null || typeof c !== "object") return false;
@@ -329,10 +337,16 @@ export const upsertConversationEvent = async ({
     : isInboundClientMessage || isSystemMessage
       ? null
       : outboundDelivery;
+  const inboundAt = new Date();
+  const firstClientMessageAt = stampFirstClientMessageAt(conv.firstClientMessageAt, {
+    isInboundClientMessage,
+    now: inboundAt,
+  });
   await conv.update({
     lastMessage: shouldUpdatePreview ? normalizedMessage : conv.lastMessage,
-    lastTime: shouldUpdatePreview ? new Date() : conv.lastTime,
+    lastTime: shouldUpdatePreview ? inboundAt : conv.lastTime,
     lastDeliveryStatus: previewDelivery,
+    ...(isInboundClientMessage && !conv.firstClientMessageAt ? { firstClientMessageAt } : {}),
   });
 
   const createdMessage = await Message.create({
@@ -362,6 +376,19 @@ export const upsertConversationEvent = async ({
       });
     } catch {
       // Non-blocking push side effect.
+    }
+    try {
+      await maybeAssignOnInboundMessage({
+        isInboundClientMessage,
+        settings: botSettings,
+        lead,
+        ownerUserId,
+      });
+    } catch (error) {
+      console.error(
+        `[auto-assign] inbound failed owner=${ownerUserId} lead=${lead?.id}`,
+        error?.message || error,
+      );
     }
   }
 

@@ -2,6 +2,7 @@ import { app } from "./app.js";
 import { env } from "./config/env.js";
 import { sequelize } from "./config/database.js";
 import { startBotReminderWorker } from "./services/botReminderService.js";
+import { startSellerAutoAssignWorker } from "./services/sellerAutoAssignWorker.js";
 
 // Bootstrapping principal del backend: DB -> sync -> HTTP listen.
 const start = async () => {
@@ -14,6 +15,7 @@ const start = async () => {
   app.listen(env.port, "0.0.0.0", () => {
     console.log(`Backend listening on http://0.0.0.0:${env.port}`);
     startBotReminderWorker();
+    startSellerAutoAssignWorker();
   });
 };
 

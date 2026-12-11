@@ -100,5 +100,23 @@ export default function BotSettingModel(sequelize) {
       defaultValue: false,
       field: "reminder_once_per_conversation",
     },
+    autoAssignOnMessage: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      field: "auto_assign_on_message",
+    },
+    autoAssignAfterDelay: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      field: "auto_assign_after_delay",
+    },
+    autoAssignDelayMinutes: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 5,
+      field: "auto_assign_delay_minutes",
+    },
   });
 }

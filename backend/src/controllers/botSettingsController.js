@@ -1,5 +1,5 @@
 import { BusinessProfile, User } from "../models/index.js";
-import { normalizeBotSettingsPayload, toBotSettingsDto } from "../utils/botSettings.js";
+import { applyAutoAssignPatch, normalizeBotSettingsPayload, toBotSettingsDto } from "../utils/botSettings.js";
 import { toBusinessProfileBotDto } from "../utils/businessProfile.js";
 import { getOrCreateBotSettings } from "../services/botSettingsService.js";
 import { resolveRequestOwner } from "../utils/resolveRequestOwner.js";
@@ -29,7 +29,7 @@ export const upsertBotSettings = async (req, res) => {
   // Aplica patch validado/normalizado de settings de comportamiento del bot.
   const ownerUserId = resolveRequestOwner(req, { queryField: "ownerUserId" });
   const row = await getOrCreateBotSettings(ownerUserId);
-  const updates = normalizeBotSettingsPayload(req.body || {});
+  const updates = applyAutoAssignPatch(row, normalizeBotSettingsPayload(req.body || {}));
   if (Object.keys(updates).length) {
     await row.update(updates);
   }

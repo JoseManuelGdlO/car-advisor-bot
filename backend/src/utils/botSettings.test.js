@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "./errors.js";
-import { isWithinBotSchedule, normalizeBotSettingsPayload, normalizeWeeklySchedule, validateTimezone } from "./botSettings.js";
+import {
+  applyAutoAssignPatch,
+  isWithinBotSchedule,
+  normalizeBotSettingsPayload,
+  normalizeWeeklySchedule,
+  toBotSettingsDto,
+  validateTimezone,
+} from "./botSettings.js";
 
 test("normalizeWeeklySchedule rejects overlaps", () => {
   assert.throws(
@@ -145,4 +152,51 @@ test("normalizeBotSettingsPayload rejects invalid reminderHours", () => {
   assert.throws(() => normalizeBotSettingsPayload({ reminderHours: 0 }), ApiError);
   assert.throws(() => normalizeBotSettingsPayload({ reminderHours: 721 }), ApiError);
   assert.throws(() => normalizeBotSettingsPayload({ reminderHours: 1.5 }), ApiError);
+});
+
+test("normalizeBotSettingsPayload rechaza los dos modos de asignación a la vez", () => {
+  assert.throws(
+    () =>
+      normalizeBotSettingsPayload({
+        autoAssignOnMessage: true,
+        autoAssignAfterDelay: true,
+        autoAssignDelayMinutes: 5,
+      }),
+    (error) => error instanceof ApiError && error.status === 400,
+  );
+});
+
+test("normalizeBotSettingsPayload persiste 5 minutos al activar el plazo sin minutos", () => {
+  assert.deepEqual(normalizeBotSettingsPayload({ autoAssignAfterDelay: true, autoAssignOnMessage: false }), {
+    autoAssignAfterDelay: true,
+    autoAssignOnMessage: false,
+    autoAssignDelayMinutes: 5,
+  });
+});
+
+test("normalizeBotSettingsPayload rechaza minutos fuera de 1 a 1440", () => {
+  assert.throws(() => normalizeBotSettingsPayload({ autoAssignDelayMinutes: 0 }), ApiError);
+  assert.throws(() => normalizeBotSettingsPayload({ autoAssignDelayMinutes: 1441 }), ApiError);
+  assert.throws(() => normalizeBotSettingsPayload({ autoAssignDelayMinutes: 1.5 }), ApiError);
+  assert.deepEqual(normalizeBotSettingsPayload({ autoAssignDelayMinutes: 5 }), {
+    autoAssignDelayMinutes: 5,
+  });
+});
+
+test("applyAutoAssignPatch rechaza el estado combinado con lo ya guardado", () => {
+  assert.throws(
+    () => applyAutoAssignPatch({ autoAssignAfterDelay: true, autoAssignDelayMinutes: 5 }, { autoAssignOnMessage: true }),
+    ApiError,
+  );
+  assert.deepEqual(
+    applyAutoAssignPatch({ autoAssignOnMessage: true, autoAssignAfterDelay: true }, { tone: "formal" }),
+    { tone: "formal" },
+  );
+});
+
+test("toBotSettingsDto usa ambos modos apagados y 5 minutos por defecto", () => {
+  const dto = toBotSettingsDto({});
+  assert.equal(dto.autoAssignOnMessage, false);
+  assert.equal(dto.autoAssignAfterDelay, false);
+  assert.equal(dto.autoAssignDelayMinutes, 5);
 });

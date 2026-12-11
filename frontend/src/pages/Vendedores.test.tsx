@@ -11,6 +11,19 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const list = vi.fn();
 const updateLeadSchedule = vi.fn();
+const getBotSettings = vi.fn();
+const updateBotSettings = vi.fn();
+const policy = {
+  autoAssignOnMessage: false,
+  autoAssignAfterDelay: false,
+  autoAssignDelayMinutes: 5,
+};
+vi.mock("@/services/crm", () => ({
+  crmApi: {
+    getBotSettings: (...args: unknown[]) => getBotSettings(...args),
+    updateBotSettings: (...args: unknown[]) => updateBotSettings(...args),
+  },
+}));
 vi.mock("@/services/sellers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/sellers")>();
   return {
@@ -55,6 +68,14 @@ describe("Vendedores lead schedule", () => {
       seller({ id: "s2", name: "Baja Perez", email: "baja@x.com", active: false }),
     ]);
     updateLeadSchedule.mockReset().mockResolvedValue(seller({ autoAssignLeads: true }));
+    policy.autoAssignOnMessage = false;
+    policy.autoAssignAfterDelay = false;
+    policy.autoAssignDelayMinutes = 5;
+    getBotSettings.mockReset().mockImplementation(async () => ({ ...policy }));
+    updateBotSettings.mockReset().mockImplementation(async (_token: string, payload: Partial<typeof policy>) => {
+      Object.assign(policy, payload);
+      return { ...policy };
+    });
   });
 
   it("en vendedores activos muestra interruptor y abre el horario", async () => {
@@ -72,11 +93,50 @@ describe("Vendedores lead schedule", () => {
     expect(screen.getByText("Lunes")).toBeInTheDocument();
   });
 
-  it("en inactivos no muestra interruptor ni horario", async () => {
+  it("en inactivos no muestra el interruptor ni el horario del vendedor", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: /Inactivos/ }));
     expect(await screen.findByText("Baja Perez")).toBeInTheDocument();
-    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Asignación automática de Baja Perez" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Horario de/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Al entrar un mensaje" })).toBeInTheDocument();
+  });
+
+  it("al activar un modo apaga el otro y el plazo usa 5 minutos", async () => {
+    renderPage();
+    const onMessage = await screen.findByRole("switch", { name: "Al entrar un mensaje" });
+    await waitFor(() => expect(onMessage).toBeEnabled());
+    fireEvent.click(onMessage);
+    await waitFor(() =>
+      expect(updateBotSettings).toHaveBeenCalledWith("tok", {
+        autoAssignOnMessage: true,
+        autoAssignAfterDelay: false,
+      }),
+    );
+    expect(screen.queryByLabelText("Minutos")).not.toBeInTheDocument();
+
+    const afterDelay = screen.getByRole("switch", { name: "Después de un tiempo" });
+    fireEvent.click(afterDelay);
+    await waitFor(() =>
+      expect(updateBotSettings).toHaveBeenLastCalledWith("tok", {
+        autoAssignOnMessage: false,
+        autoAssignAfterDelay: true,
+        autoAssignDelayMinutes: 5,
+      }),
+    );
+    expect(screen.getByRole("switch", { name: "Al entrar un mensaje" })).toHaveAttribute("aria-checked", "false");
+    const minutes = screen.getByLabelText("Minutos");
+    await waitFor(() => expect(minutes).toBeEnabled());
+    expect(minutes).toHaveValue(5);
+
+    fireEvent.change(minutes, { target: { value: "12" } });
+    fireEvent.blur(minutes);
+    await waitFor(() =>
+      expect(updateBotSettings).toHaveBeenLastCalledWith("tok", {
+        autoAssignOnMessage: false,
+        autoAssignAfterDelay: true,
+        autoAssignDelayMinutes: 12,
+      }),
+    );
   });
 });

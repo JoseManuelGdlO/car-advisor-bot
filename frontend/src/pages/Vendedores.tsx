@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Clock3, Pencil, Plus, RotateCcw, UserMinus, Users } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/context/AuthContext";
 import { normalizeApiError } from "@/lib/formErrors";
 import { cn } from "@/lib/utils";
+import { crmApi } from "@/services/crm";
 import { describeDeactivation, sellersApi, type SellerDto } from "@/services/sellers";
 
 type View = "active" | "inactive";
@@ -27,9 +28,20 @@ type View = "active" | "inactive";
 type FormState = { name: string; email: string; phone: string; password: string };
 const EMPTY_FORM: FormState = { name: "", email: "", phone: "", password: "" };
 
+const DELAY_MINUTES_DEFAULT = 5;
+const DELAY_MINUTES_MAX = 1440;
+
 const leadsLabel = (count?: number) => {
   const n = count ?? 0;
   return n === 1 ? "1 lead asignado" : `${n} leads asignados`;
+};
+
+const parseDelayMinutes = (value: string) => {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const minutes = Number(trimmed);
+  if (minutes < 1 || minutes > DELAY_MINUTES_MAX) return null;
+  return minutes;
 };
 
 export default function Vendedores() {
@@ -45,12 +57,30 @@ export default function Vendedores() {
   const [deactivating, setDeactivating] = useState<SellerDto | null>(null);
   const [deactivateError, setDeactivateError] = useState("");
   const [scheduleSeller, setScheduleSeller] = useState<SellerDto | null>(null);
+  const [onMessage, setOnMessage] = useState(false);
+  const [afterDelay, setAfterDelay] = useState(false);
+  const [delayMinutes, setDelayMinutes] = useState(String(DELAY_MINUTES_DEFAULT));
+  const [policyHydrated, setPolicyHydrated] = useState(false);
 
   const { data: sellers = [], isLoading } = useQuery({
     queryKey: ["sellers", "all"],
     queryFn: () => sellersApi.list(token!, { includeInactive: true }),
     enabled: Boolean(token),
   });
+
+  const { data: botSettings } = useQuery({
+    queryKey: ["bot-settings"],
+    queryFn: () => crmApi.getBotSettings(token!),
+    enabled: Boolean(token),
+  });
+
+  useEffect(() => {
+    if (!botSettings) return;
+    setOnMessage(botSettings.autoAssignOnMessage === true);
+    setAfterDelay(botSettings.autoAssignAfterDelay === true);
+    setDelayMinutes(String(botSettings.autoAssignDelayMinutes ?? DELAY_MINUTES_DEFAULT));
+    setPolicyHydrated(true);
+  }, [botSettings]);
 
   const activeSellers = sellers.filter((s) => s.active);
   const inactiveSellers = sellers.filter((s) => !s.active);
@@ -119,6 +149,70 @@ export default function Vendedores() {
     },
   });
 
+  const restorePolicyFromServer = () => {
+    if (!botSettings) return;
+    setOnMessage(botSettings.autoAssignOnMessage === true);
+    setAfterDelay(botSettings.autoAssignAfterDelay === true);
+    setDelayMinutes(String(botSettings.autoAssignDelayMinutes ?? DELAY_MINUTES_DEFAULT));
+  };
+
+  const policyMutation = useMutation({
+    mutationFn: (payload: {
+      autoAssignOnMessage: boolean;
+      autoAssignAfterDelay: boolean;
+      autoAssignDelayMinutes?: number;
+    }) => crmApi.updateBotSettings(token!, payload),
+    onSuccess: async () => {
+      toast.success("Asignación automática actualizada.");
+      await queryClient.invalidateQueries({ queryKey: ["bot-settings"] });
+    },
+    onError: (error) => {
+      restorePolicyFromServer();
+      toast.error(normalizeApiError(error, "No se pudo actualizar la asignación automática.").formError);
+    },
+  });
+
+  const policyDisabled = !token || !policyHydrated || policyMutation.isPending;
+
+  const onToggleMessage = (checked: boolean) => {
+    setOnMessage(checked);
+    if (checked) setAfterDelay(false);
+    policyMutation.mutate({
+      autoAssignOnMessage: checked,
+      autoAssignAfterDelay: checked ? false : afterDelay,
+    });
+  };
+
+  const onToggleDelay = (checked: boolean) => {
+    const parsed = parseDelayMinutes(delayMinutes) ?? DELAY_MINUTES_DEFAULT;
+    setAfterDelay(checked);
+    if (checked) {
+      setOnMessage(false);
+      setDelayMinutes(String(parsed));
+    }
+    policyMutation.mutate({
+      autoAssignOnMessage: checked ? false : onMessage,
+      autoAssignAfterDelay: checked,
+      ...(checked ? { autoAssignDelayMinutes: parsed } : {}),
+    });
+  };
+
+  const saveDelayMinutes = () => {
+    if (!afterDelay || policyDisabled) return;
+    const parsed = parseDelayMinutes(delayMinutes);
+    if (parsed === null) {
+      toast.error("Los minutos deben ser un entero entre 1 y 1440.");
+      setDelayMinutes(String(botSettings?.autoAssignDelayMinutes ?? DELAY_MINUTES_DEFAULT));
+      return;
+    }
+    if (parsed === botSettings?.autoAssignDelayMinutes) return;
+    policyMutation.mutate({
+      autoAssignOnMessage: false,
+      autoAssignAfterDelay: true,
+      autoAssignDelayMinutes: parsed,
+    });
+  };
+
   const restoreMutation = useMutation({
     mutationFn: (seller: SellerDto) => sellersApi.restore(token!, seller.id),
     onSuccess: async () => {
@@ -167,6 +261,61 @@ export default function Vendedores() {
           </Button>
         }
       />
+
+      <div className="px-4 pt-4">
+        <section className="bg-card rounded-2xl border border-border p-4 shadow-card space-y-3">
+          <div>
+            <p className="text-sm font-semibold">Asignación automática</p>
+            <p className="text-[11px] text-muted-foreground">
+              Elige cuándo se asigna un asesor. El bot sigue respondiendo. Con ambos apagados, solo se asigna cuando el bot cede el control.
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/60 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold">Al entrar un mensaje</p>
+              <p className="text-[11px] text-muted-foreground">Se asigna un asesor en cuanto el cliente escribe.</p>
+            </div>
+            <Switch
+              checked={onMessage}
+              onCheckedChange={onToggleMessage}
+              disabled={policyDisabled}
+              aria-label="Al entrar un mensaje"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted/60 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold">Después de un tiempo</p>
+              <p className="text-[11px] text-muted-foreground">Se asigna si el lead sigue sin asesor.</p>
+            </div>
+            <Switch
+              checked={afterDelay}
+              onCheckedChange={onToggleDelay}
+              disabled={policyDisabled}
+              aria-label="Después de un tiempo"
+            />
+          </div>
+          {afterDelay ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="auto-assign-delay-minutes" className="text-xs">
+                Minutos
+              </Label>
+              <Input
+                id="auto-assign-delay-minutes"
+                type="number"
+                min={1}
+                max={DELAY_MINUTES_MAX}
+                step={1}
+                inputMode="numeric"
+                value={delayMinutes}
+                onChange={(event) => setDelayMinutes(event.target.value)}
+                onBlur={saveDelayMinutes}
+                disabled={policyDisabled}
+              />
+              <p className="text-[11px] text-muted-foreground">Ejemplo: 5. Entre 1 y 1440 minutos.</p>
+            </div>
+          ) : null}
+        </section>
+      </div>
 
       <div className="px-4 pt-4">
         <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-1" role="tablist" aria-label="Estado de vendedores">
